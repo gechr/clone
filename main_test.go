@@ -138,6 +138,52 @@ func TestAgeFilter(t *testing.T) {
 	require.True(t, ageFilter{}.matches(now, time.Time{}))
 }
 
+func TestPartialClone(t *testing.T) {
+	t.Setenv("CLONE_OWNER_DIR", "false")
+	t.Setenv("CLONE_FORGE", "")
+	var cli CLI
+	require.NoError(t, parseArgs(buildParser(&cli), []string{
+		"--git", "--method=ssh", "--filter=blob:none", "--branch=main", "owner/repo",
+	}))
+	cli.binGit = "git"
+	targets, _, err := resolveCloneTargets(t.Context(), &cli, fakeRepoLister{})
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	cloner := NewCloner(targets[0])
+	require.Equal(
+		t,
+		"git clone --filter=blob:none --branch main git@github.com:owner/repo.git repo",
+		cloner.DryRunCommand(),
+	)
+	require.Equal(t, []string{
+		"clone",
+		"--progress",
+		"--filter=blob:none",
+		"--branch",
+		"main",
+		"git@github.com:owner/repo.git",
+		"repo",
+	}, cloner.gitCloneArgs(true))
+}
+
+func TestPartialCloneRejectsJJ(t *testing.T) {
+	t.Setenv("CLONE_VCS", "jj")
+	for _, args := range [][]string{
+		{"--jj", "--filter=blob:none", "owner/repo"},
+		{"--vcs=jj", "--filter=tree:0", "owner/repo"},
+		{"--filter=blob:none", "owner/repo"},
+	} {
+		var cli CLI
+		require.EqualError(t, parseArgs(buildParser(&cli), args),
+			"--filter is not supported with jj (use --git)")
+	}
+	var git CLI
+	require.NoError(
+		t,
+		parseArgs(buildParser(&git), []string{"--git", "--filter=blob:none", "owner/repo"}),
+	)
+}
+
 func TestBuildParserQuick(t *testing.T) {
 	t.Parallel()
 

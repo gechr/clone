@@ -95,6 +95,7 @@ type Cloner struct {
 	CustomDest   bool
 	Depth        int
 	Dest         string
+	Filter       string
 	Label        string
 	Mirror       bool
 	PRLabel      string
@@ -120,6 +121,7 @@ func NewCloner(target CloneTarget) *Cloner {
 		CustomDest:   target.CustomDest,
 		Depth:        target.Depth,
 		Dest:         target.Dest,
+		Filter:       target.Filter,
 		Label:        target.Label,
 		Mirror:       target.Mirror,
 		PRLabel:      target.PRLabel,
@@ -1070,6 +1072,9 @@ func (c *Cloner) gitCloneArgs(includeProgress bool) []string {
 	}
 	if c.Depth > 0 {
 		args = append(args, "--depth="+strconv.Itoa(c.Depth))
+	}
+	if c.Filter != "" {
+		args = append(args, "--filter="+c.Filter)
 	}
 	if c.Branch != "" {
 		args = append(args, "--branch", c.Branch)

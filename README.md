@@ -55,6 +55,7 @@ Both time filters compare age. A bare `1d` means `<=1d` (within the last 24 hour
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `-b`, `--branch <name>` | Clone a specific branch                                                                                                                 |
 | `--depth <n>`           | Create a shallow clone of the given depth                                                                                               |
+| `--filter <spec>`       | Filter new Git clones (e.g. `blob:none`, `blob:limit=1m`). Requires server support.                                                     |
 | `-Q`, `--quick`         | Shallow single-branch clone (`--depth=1 --single-branch`)                                                                               |
 | `--fetch`               | Fetch updates for existing clones instead of skipping                                                                                   |
 | `--pull`                | Pull updates for existing clones (`git pull --rebase`; `jj` behaves like `--fetch`). Combine with `--force` for `--rebase --force`      |
@@ -117,6 +118,9 @@ clone -t backend/cli
 
 # Mixed logic: must have api, and either backend or platform
 clone -t backend/platform,api
+
+# Keep history and fetch file contents on demand
+clone --git --filter=blob:none owner/repo
 
 # Quick shallow clone (no history, default branch only)
 clone --quick owner/repo
@@ -181,4 +185,4 @@ With `--vcs=jj` (or `CLONE_VCS=jj`), clone performs a two-step process:
 1. `git clone` (for progress reporting and compatibility)
 2. `jj git init --colocate` (to initialize `jj` in the cloned repo)
 
-`--mirror` is not supported with `jj`.
+`--mirror` and `--filter` are Git-only. `jj` cannot fetch missing objects on demand in a partial clone.

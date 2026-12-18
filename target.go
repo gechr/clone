@@ -33,27 +33,27 @@ type repoRequest struct {
 }
 
 type CloneTarget struct {
-	BinGit        string
-	BinJJ         string
-	Branch        string
-	Commit        string
-	CustomDest    bool
-	Depth         int
-	Dest          string
-	ExplicitOwner bool
-	Label         string
-	Mirror        bool
-	Owner         string
-	PRLabel       string
-	PRHeadRef     string
-	PullRequest   string
-	Repo          string
-	RepoURL       string
-	SingleBranch  bool
-	Slug          string
-	Source        string
-	Tag           string
-	VCS           string
+	BinGit       string
+	BinJJ        string
+	Branch       string
+	Commit       string
+	CustomDest   bool
+	Depth        int
+	Dest         string
+	Filter       string
+	Label        string
+	Mirror       bool
+	Owner        string
+	PRLabel      string
+	PRHeadRef    string
+	PullRequest  string
+	Repo         string
+	RepoURL      string
+	SingleBranch bool
+	Slug         string
+	Source       string
+	Tag          string
+	VCS          string
 }
 
 // expandMultiPR rewrites `<repo>#N,M,P-Q` tokens into separate entries per
@@ -325,7 +325,6 @@ func addPRSuffix(requests []repoRequest) {
 }
 
 // buildTargetsFromRequests converts fully-resolved repoRequests into CloneTargets.
-// Used by the viewer path, which has no PR references to resolve.
 func buildTargetsFromRequests(
 	cli *CLI,
 	baseDir string,
@@ -337,25 +336,32 @@ func buildTargetsFromRequests(
 		if req.Host == "" {
 			req.Host = cli.forge.Host
 		}
+		label := req.Name
+		if req.ExplicitOwner {
+			label = slug
+		}
 		targets = append(targets, CloneTarget{
-			BinGit:        cli.binGit,
-			BinJJ:         cli.binJJ,
-			Branch:        requestBranch(req, cli.Branch),
-			Commit:        req.Commit,
-			CustomDest:    req.Dir != "" || cli.OwnerDir,
-			Depth:         cli.Depth,
-			Dest:          resolveDestination(cli, baseDir, req),
-			ExplicitOwner: req.ExplicitOwner,
-			Label:         slug,
-			Mirror:        cli.Mirror,
-			Owner:         req.Owner,
-			Repo:          req.Name,
-			RepoURL:       requestRef(req).WebURL(),
-			SingleBranch:  cli.Quick,
-			Slug:          slug,
-			Source:        resolveCloneSource(cli.Method, req, cli.forge),
-			Tag:           req.Tag,
-			VCS:           cli.VCS,
+			BinGit:       cli.binGit,
+			BinJJ:        cli.binJJ,
+			Branch:       requestBranch(req, cli.Branch),
+			Commit:       req.Commit,
+			CustomDest:   req.Dir != "" || cli.OwnerDir,
+			Depth:        cli.Depth,
+			Dest:         resolveDestination(cli, baseDir, req),
+			Filter:       cli.Filter,
+			Label:        label,
+			Mirror:       cli.Mirror,
+			Owner:        req.Owner,
+			PRLabel:      req.PullRequest,
+			PRHeadRef:    req.PRHeadRef,
+			PullRequest:  req.PullRequest,
+			Repo:         req.Name,
+			RepoURL:      requestRef(req).WebURL(),
+			SingleBranch: cli.Quick,
+			Slug:         slug,
+			Source:       resolveCloneSource(cli.Method, req, cli.forge),
+			Tag:          req.Tag,
+			VCS:          cli.VCS,
 		})
 	}
 	if err := detectDestinationClashes(targets); err != nil {
@@ -605,56 +611,8 @@ func resolveCloneTargets(
 		return nil, baseDir, &userError{msg: "No pull requests resolved"}
 	}
 
-	targets := make([]CloneTarget, 0, len(selected))
-	for _, req := range selected {
-		slug := req.Owner + "/" + req.Name
-
-		if req.Host == "" {
-			req.Host = cli.forge.Host
-		}
-
-		target := CloneTarget{
-			BinGit:        cli.binGit,
-			BinJJ:         cli.binJJ,
-			Branch:        requestBranch(req, cli.Branch),
-			Commit:        req.Commit,
-			CustomDest:    req.Dir != "" || cli.OwnerDir,
-			Depth:         cli.Depth,
-			Dest:          resolveDestination(cli, baseDir, req),
-			ExplicitOwner: req.ExplicitOwner,
-			Mirror:        cli.Mirror,
-			Owner:         req.Owner,
-			Repo:          req.Name,
-			RepoURL:       requestRef(req).WebURL(),
-			SingleBranch:  cli.Quick,
-			Slug:          slug,
-			Source:        resolveCloneSource(cli.Method, req, cli.forge),
-			Tag:           req.Tag,
-			VCS:           cli.VCS,
-		}
-
-		if req.PullRequest != "" {
-			target.PRLabel = req.PullRequest
-			target.PullRequest = req.PullRequest
-			target.PRHeadRef = req.PRHeadRef
-		}
-
-		targets = append(targets, target)
-	}
-
-	if err := detectDestinationClashes(targets); err != nil {
-		return nil, baseDir, err
-	}
-
-	for i := range targets {
-		if targets[i].ExplicitOwner {
-			targets[i].Label = targets[i].Slug
-		} else {
-			targets[i].Label = targets[i].Repo
-		}
-	}
-
-	return targets, baseDir, nil
+	targets, err := buildTargetsFromRequests(cli, baseDir, selected)
+	return targets, baseDir, err
 }
 
 func resolveBaseDirectory(cli *CLI, tempDir string) (string, error) {

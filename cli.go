@@ -110,6 +110,7 @@ type CLI struct {
 
 	Branch      string `help:"Clone a specific branch"                                    short:"b" aliases:"bookmark" placeholder:"<name>"   clib:"terse='Branch',group='Options/1'"`
 	Depth       int    `help:"Create a shallow clone of the given depth"                                               placeholder:"<n>"      clib:"terse='Depth',group='Options/1'"                         xor:"shallow"`
+	Filter      string `help:"Filter new clones (e.g. blob:none, git only)"                                            placeholder:"<spec>"   clib:"terse='Partial clone filter',group='Options/1'"`
 	Quick       bool   "help:\"Shallow single-branch clone (alias for `--depth=1 --single-branch`)\" short:\"Q\"                                         clib:\"terse='Quick clone',group='Options/1'\"                 xor:\"shallow\""
 	Method      string `help:"Clone method"                                               short:"m"                    placeholder:"<method>" clib:"terse='Clone method',enum='ssh,https',group='Options/1'"                                default:"ssh" enum:"ssh,https,http" env:"CLONE_METHOD"`
 	Mirror      bool   `help:"Create a mirror clone"                                                                                          clib:"terse='Mirror clone',group='Options/1'"                  xor:"fetch-mirror"`
@@ -292,6 +293,9 @@ func (c *CLI) Validate() error {
 	}
 	if c.Depth < 0 {
 		return fmt.Errorf("--depth must be non-negative")
+	}
+	if c.Filter != "" && c.VCS == vcsJJ {
+		return fmt.Errorf("--filter is not supported with jj (use --git)")
 	}
 	if c.Mirror && c.VCS == vcsJJ {
 		return fmt.Errorf("--mirror is not supported with jj (use --vcs=git)")
