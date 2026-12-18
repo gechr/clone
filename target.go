@@ -43,6 +43,9 @@ type CloneTarget struct {
 	Dest         string
 	Filter       string
 	Label        string
+	Recursive    bool
+	ShallowSubs  bool
+	Sparse       bool
 	Mirror       bool
 	Owner        string
 	PRLabel      string
@@ -344,6 +347,9 @@ func buildTargetsFromRequests(
 			Dest:         resolveDestination(cli, baseDir, req),
 			Filter:       cli.Filter,
 			Label:        label,
+			Recursive:    cli.Recursive,
+			ShallowSubs:  cli.Quick,
+			Sparse:       cli.Sparse,
 			Mirror:       cli.Mirror,
 			Owner:        req.Owner,
 			PRLabel:      req.PullRequest,

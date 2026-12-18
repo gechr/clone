@@ -112,6 +112,8 @@ type CLI struct {
 	Depth       int    `help:"Create a shallow clone of the given depth"                                               placeholder:"<n>"      clib:"terse='Depth',group='Options/1'"                         xor:"shallow"`
 	Filter      string `help:"Partial clone filter (git only)"                                                         placeholder:"<spec>"   clib:"terse='Partial clone filter',group='Options/1'"`
 	Quick       bool   "help:\"Shallow single-branch clone (alias for `--depth=1 --single-branch`)\" short:\"Q\"                                         clib:\"terse='Quick clone',group='Options/1'\"                 xor:\"shallow\""
+	Recursive   bool   "help:\"Clone submodules recursively (shallow with `--quick`)\"                                         aliases:\"recurse-submodules\"                        clib:\"terse='Recursive',group='Options/1'\""
+	Sparse      bool   `help:"Check out only top-level files (git only)"                                                                      clib:"terse='Sparse checkout',group='Options/1'"`
 	SkipLFS     bool   `help:"Skip downloading Git LFS objects (leaves pointer files)"    short:"L"                                           clib:"terse='Skip LFS',group='Options/1'"                                                     name:"skip-lfs"`
 	Method      string `help:"Clone method"                                               short:"m"                    placeholder:"<method>" clib:"terse='Clone method',enum='ssh,https',group='Options/1'"                                                default:"ssh" enum:"ssh,https,http" env:"CLONE_METHOD"`
 	Mirror      bool   `help:"Create a mirror clone"                                                                                          clib:"terse='Mirror clone',group='Options/1'"                  xor:"fetch-mirror"`
@@ -300,6 +302,15 @@ func (c *CLI) Validate() error {
 	}
 	if c.Mirror && c.VCS == vcsJJ {
 		return fmt.Errorf("--mirror is not supported with jj (use --vcs=git)")
+	}
+	if c.Sparse && c.VCS == vcsJJ {
+		return fmt.Errorf("--sparse is not supported with jj (use --git)")
+	}
+	if c.Recursive && c.Mirror {
+		return fmt.Errorf("--recursive and --mirror can't be used together")
+	}
+	if c.Sparse && c.Mirror {
+		return fmt.Errorf("--sparse and --mirror can't be used together")
 	}
 	if c.Pull && c.Mirror {
 		return fmt.Errorf("--pull and --mirror can't be used together")

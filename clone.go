@@ -97,6 +97,9 @@ type Cloner struct {
 	Dest         string
 	Filter       string
 	Label        string
+	Recursive    bool
+	ShallowSubs  bool
+	Sparse       bool
 	Mirror       bool
 	PRLabel      string
 	PRHeadRef    string
@@ -124,6 +127,9 @@ func NewCloner(target CloneTarget) *Cloner {
 		Dest:         target.Dest,
 		Filter:       target.Filter,
 		Label:        target.Label,
+		Recursive:    target.Recursive,
+		ShallowSubs:  target.ShallowSubs,
+		Sparse:       target.Sparse,
 		Mirror:       target.Mirror,
 		PRLabel:      target.PRLabel,
 		PRHeadRef:    target.PRHeadRef,
@@ -1102,6 +1108,15 @@ func (c *Cloner) gitCloneArgs(includeProgress bool) []string {
 	}
 	if c.Filter != "" {
 		args = append(args, "--filter="+c.Filter)
+	}
+	if c.Recursive {
+		args = append(args, "--recurse-submodules")
+		if c.ShallowSubs {
+			args = append(args, "--shallow-submodules")
+		}
+	}
+	if c.Sparse {
+		args = append(args, "--sparse")
 	}
 	if c.Branch != "" {
 		args = append(args, "--branch", c.Branch)

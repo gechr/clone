@@ -211,6 +211,69 @@ func TestBuildParserSkipLFS(t *testing.T) {
 	}
 }
 
+func TestRecursiveSparseClone(t *testing.T) {
+	t.Setenv("CLONE_OWNER_DIR", "false")
+	t.Setenv("CLONE_FORGE", "")
+	var cli CLI
+	require.NoError(t, parseArgs(buildParser(&cli), []string{
+		"--git", "--method=ssh", "--recursive", "--sparse", "owner/repo",
+	}))
+	cli.binGit = "git"
+	targets, _, err := resolveCloneTargets(t.Context(), &cli, fakeRepoLister{})
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	require.Equal(
+		t,
+		"git clone --recurse-submodules --sparse git@github.com:owner/repo.git repo",
+		NewCloner(targets[0]).DryRunCommand(),
+	)
+}
+
+func TestQuickRecursiveShallowSubmodules(t *testing.T) {
+	t.Setenv("CLONE_OWNER_DIR", "false")
+	t.Setenv("CLONE_FORGE", "")
+	t.Setenv("CLONE_VCS", "")
+	var cli CLI
+	require.NoError(t, parseArgs(buildParser(&cli), []string{
+		"--method=ssh", "--quick", "--recursive", "owner/repo",
+	}))
+	cli.binGit = "git"
+	targets, _, err := resolveCloneTargets(t.Context(), &cli, fakeRepoLister{})
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	require.Equal(
+		t,
+		"git clone --single-branch --depth=1 --recurse-submodules --shallow-submodules "+
+			"git@github.com:owner/repo.git repo",
+		NewCloner(targets[0]).DryRunCommand(),
+	)
+}
+
+func TestRecursiveSparseValidation(t *testing.T) {
+	t.Setenv("CLONE_VCS", "")
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{
+			args: []string{"--recursive", "--mirror", "owner/repo"},
+			want: "--recursive and --mirror can't be used together",
+		},
+		{
+			args: []string{"--sparse", "--mirror", "owner/repo"},
+			want: "--sparse and --mirror can't be used together",
+		},
+		{
+			args: []string{"--jj", "--sparse", "owner/repo"},
+			want: "--sparse is not supported with jj (use --git)",
+		},
+	}
+	for _, test := range tests {
+		var cli CLI
+		require.EqualError(t, parseArgs(buildParser(&cli), test.args), test.want, test.args)
+	}
+}
+
 func TestBuildParserOwnerDir(t *testing.T) {
 	t.Parallel()
 

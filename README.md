@@ -57,6 +57,8 @@ Both time filters compare age. A bare `1d` means `<=1d` (within the last 24 hour
 | `--depth <n>`           | Create a shallow clone of the given depth                                                                                               |
 | `--filter <spec>`       | Filter new Git clones (e.g. `blob:none`, `blob:limit=1m`). Requires server support.                                                     |
 | `-Q`, `--quick`         | Shallow single-branch clone (`--depth=1 --single-branch`)                                                                               |
+| `--recursive`           | Clone submodules recursively (`--recurse-submodules`, plus `--shallow-submodules` with `--quick`)                                       |
+| `--sparse`              | Check out only top-level files (`git sparse-checkout add <dir>` to add more; git only)                                                  |
 | `-L`, `--skip-lfs`      | Skip downloading Git LFS objects and leave pointer files (sets `GIT_LFS_SKIP_SMUDGE=1`)                                                 |
 | `--fetch`               | Fetch updates for existing clones instead of skipping                                                                                   |
 | `--pull`                | Pull updates for existing clones (`git pull --rebase`; `jj` behaves like `--fetch`). Combine with `--force` for `--rebase --force`      |
@@ -186,4 +188,4 @@ With `--vcs=jj` (or `CLONE_VCS=jj`), clone performs a two-step process:
 1. `git clone` (for progress reporting and compatibility)
 2. `jj git init --colocate` (to initialize `jj` in the cloned repo)
 
-`--mirror` and `--filter` are Git-only. `jj` cannot fetch missing objects on demand in a partial clone.
+`--mirror`, `--filter` and `--sparse` are Git-only. `jj` cannot fetch missing objects on demand in a partial clone.
