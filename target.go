@@ -536,24 +536,26 @@ func resolveCloneTargets(
 		for i, owner := range owners {
 			index := make(map[string]repoInfo, len(batches[i]))
 			for _, repo := range batches[i] {
-				index[repo.Name] = repo
+				index[strings.ToLower(repo.Name)] = repo
 			}
-			repoIndex[owner] = index
+			repoIndex[strings.ToLower(owner)] = index
 		}
 	}
 
 	selected := make([]repoRequest, 0, len(requests))
 	for _, req := range requests {
-		if req.Name == keywordAll {
-			names := xmaps.KeysNatural(repoIndex[req.Owner])
-			for _, name := range names {
-				selected = append(selected, repoRequest{Owner: req.Owner, Name: name})
-			}
-			continue
-		}
-
 		if needQuery {
-			if _, ok := repoIndex[req.Owner][req.Name]; !ok {
+			index := repoIndex[strings.ToLower(req.Owner)]
+			if req.Name == keywordAll {
+				for _, name := range xmaps.KeysNatural(index) {
+					selected = append(
+						selected,
+						repoRequest{Owner: req.Owner, Name: index[name].Name},
+					)
+				}
+				continue
+			}
+			if _, ok := index[strings.ToLower(req.Name)]; !ok {
 				continue
 			}
 		}
@@ -672,7 +674,7 @@ func requiresRepoQuery(cli *CLI, requests []repoRequest) bool {
 }
 
 func requestedOwners(requests []repoRequest) []string {
-	owners := xslices.Unique(xslices.Map(requests, func(req repoRequest) string {
+	owners := xslices.UniqueFold(xslices.Map(requests, func(req repoRequest) string {
 		return req.Owner
 	}))
 	xslices.SortNatural(owners)
@@ -807,6 +809,10 @@ func dedupeRequests(requests []repoRequest, defaultHost string) []repoRequest {
 			req.Host = defaultHost
 		}
 		req.Host = strings.ToLower(req.Host)
+		if req.Host == forge.HostGitHub {
+			req.Owner = strings.ToLower(req.Owner)
+			req.Name = strings.ToLower(req.Name)
+		}
 		// Different transports and implicit owners can identify the same repository.
 		req.Source = ""
 		req.ExplicitOwner = false

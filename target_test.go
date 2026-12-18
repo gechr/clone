@@ -1177,3 +1177,31 @@ func TestParallelLookups(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubRepositoryCase(t *testing.T) {
+	t.Parallel()
+	for _, filtered := range []bool{false, true} {
+		cli := &CLI{
+			Repos:      []string{"Team/Widget", "team/widget", "TEAM/other"},
+			Visibility: keywordAll,
+		}
+		if filtered {
+			cli.Languages = []string{"Go"}
+		}
+		lister := fakeRepoLister{repos: map[string][]repoInfo{
+			"Team": {{Name: "widget", Language: "Go"}, {Name: "Other", Language: "Go"}},
+		}}
+		targets, _, err := resolveCloneTargets(t.Context(), cli, lister)
+		require.NoError(t, err)
+		require.Len(t, targets, 2)
+		require.Equal(t, "Team/Widget", targets[0].Slug)
+		require.Equal(t, "TEAM/other", targets[1].Slug)
+	}
+
+	requests := []repoRequest{
+		{Owner: "Team", Name: "Widget", Branch: "feature"},
+		{Owner: "team", Name: "widget", Branch: "Feature"},
+		{Owner: "team", Name: "widget", Branch: "feature", Dir: "copy"},
+	}
+	require.Equal(t, requests, dedupeRequests(requests, forge.HostGitHub))
+}
