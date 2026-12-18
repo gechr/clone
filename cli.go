@@ -90,14 +90,14 @@ type CLI struct {
 
 	Owner string `help:"GitHub owner/organization" short:"O" aliases:"org,organization" placeholder:"<owner>" clib:"terse='Owner/org',group='Filters/1'" env:"CLONE_OWNER"`
 
-	Archived   bool      `help:"Include archived repositories"                   aliases:"archive,archives" clib:"terse='Include archived',group='Filters/2'"`
-	Forked     bool      `help:"Include forked repositories"                     aliases:"fork,forks"       clib:"terse='Include forked',group='Filters/2'"`
-	Languages  []string  `help:"Filter by language (repeatable)"                                            clib:"terse='Language',group='Filters/2'"         name:"language" short:"l" placeholder:"<lang>"`
-	Topics     []string  `help:"Filter by topic (repeatable)"                                               clib:"terse='Topic',group='Filters/2'"            name:"topic"    short:"t" placeholder:"<topic>"`
-	Pushed     ageFilter `help:"Filter by time since last push (e.g. 2w, >1y)"                              clib:"terse='Last push',group='Filters/2'"                                  placeholder:"<duration>"`
-	Updated    ageFilter `help:"Filter by time since last update (e.g. 1d, <2w)"                            clib:"terse='Last update',group='Filters/2'"                                placeholder:"<duration>"`
-	Stars      string    "help:\"Filter by star count (e.g. `5`, `>=5`, `<10`, `5..50`)\"                      clib:\"terse='Stars',group='Filters/2'\"                   placeholder:\"<expr>\""
-	Visibility string    `help:"Filter by visibility"                            aliases:"viz"              clib:"terse='Visibility',group='Filters/2'"                                 placeholder:"<viz>"      default:"all" enum:"all,public,private,internal"`
+	Archived   bool      `help:"Include archived repositories"    aliases:"archive,archives" clib:"terse='Include archived',group='Filters/2'"`
+	Forked     bool      `help:"Include forked repositories"      aliases:"fork,forks"       clib:"terse='Include forked',group='Filters/2'"`
+	Languages  []string  `help:"Filter by language (repeatable)"                             clib:"terse='Language',group='Filters/2'"         name:"language" short:"l" placeholder:"<lang>"`
+	Topics     []string  `help:"Filter by topic (repeatable)"                                clib:"terse='Topic',group='Filters/2'"            name:"topic"    short:"t" placeholder:"<topic>"`
+	Pushed     ageFilter `help:"Filter by time since last push"                              clib:"terse='Last push',group='Filters/2'"                                  placeholder:"<duration>"`
+	Updated    ageFilter `help:"Filter by time since last update"                            clib:"terse='Last update',group='Filters/2'"                                placeholder:"<duration>"`
+	Stars      string    `help:"Filter by star count"                                        clib:"terse='Stars',group='Filters/2'"                                      placeholder:"<expr>"`
+	Visibility string    `help:"Filter by visibility"             aliases:"viz"              clib:"terse='Visibility',group='Filters/2'"                                 placeholder:"<viz>"      default:"all" enum:"all,public,private,internal"`
 
 	Starred  bool `help:"Clone repositories starred by the user" clib:"terse='Starred',group='Filters/3'"`
 	Watching bool `help:"Clone repositories watched by the user" clib:"terse='Watching',group='Filters/3'"`
@@ -110,7 +110,7 @@ type CLI struct {
 
 	Branch      string `help:"Clone a specific branch"                                    short:"b" aliases:"bookmark" placeholder:"<name>"   clib:"terse='Branch',group='Options/1'"`
 	Depth       int    `help:"Create a shallow clone of the given depth"                                               placeholder:"<n>"      clib:"terse='Depth',group='Options/1'"                         xor:"shallow"`
-	Filter      string `help:"Filter new clones (e.g. blob:none, git only)"                                            placeholder:"<spec>"   clib:"terse='Partial clone filter',group='Options/1'"`
+	Filter      string `help:"Partial clone filter (git only)"                                                         placeholder:"<spec>"   clib:"terse='Partial clone filter',group='Options/1'"`
 	Quick       bool   "help:\"Shallow single-branch clone (alias for `--depth=1 --single-branch`)\" short:\"Q\"                                         clib:\"terse='Quick clone',group='Options/1'\"                 xor:\"shallow\""
 	Method      string `help:"Clone method"                                               short:"m"                    placeholder:"<method>" clib:"terse='Clone method',enum='ssh,https',group='Options/1'"                                default:"ssh" enum:"ssh,https,http" env:"CLONE_METHOD"`
 	Mirror      bool   `help:"Create a mirror clone"                                                                                          clib:"terse='Mirror clone',group='Options/1'"                  xor:"fetch-mirror"`
@@ -588,6 +588,22 @@ func buildExamplesSection() help.Section {
 				{
 					Comment: "Clone specific repos only if they match filter",
 					Command: "clone repo-a repo-b --language=Go",
+				},
+				{
+					Comment: "Clone repositories pushed within the last two weeks",
+					Command: "clone --pushed=2w",
+				},
+				{
+					Comment: "Clone repositories updated in the last day but last pushed over a year ago",
+					Command: "clone --updated '<1d' --pushed '>1y'",
+				},
+				{
+					Comment: "Clone repositories with 5 to 50 stars",
+					Command: "clone --stars=5..50",
+				},
+				{
+					Comment: "Keep history and fetch file contents on demand",
+					Command: "clone --git --filter=blob:none owner/repo",
 				},
 				{
 					Comment: "Quick shallow clone (no history, default branch only)",
