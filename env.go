@@ -10,6 +10,10 @@ import (
 const (
 	envCloneVCS   = "CLONE_VCS"
 	envCloneForge = "CLONE_FORGE"
+
+	// envGitLFSSkipSmudge stops the Git LFS smudge filter from downloading
+	// objects during clone, checkout and pull.
+	envGitLFSSkipSmudge = "GIT_LFS_SKIP_SMUDGE"
 )
 
 type envConfig struct {

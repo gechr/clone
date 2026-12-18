@@ -198,6 +198,19 @@ func TestBuildParserQuick(t *testing.T) {
 	assert.Equal(t, []string{"owner/repo"}, cli.Repos)
 }
 
+func TestBuildParserSkipLFS(t *testing.T) {
+	t.Parallel()
+
+	for _, flag := range []string{"-L", "--skip-lfs"} {
+		var cli CLI
+		parser := buildParser(&cli)
+		err := parseArgs(parser, []string{flag, "owner/repo"})
+		require.NoError(t, err)
+
+		assert.True(t, cli.SkipLFS, flag)
+	}
+}
+
 func TestBuildParserOwnerDir(t *testing.T) {
 	t.Parallel()
 

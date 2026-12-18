@@ -57,6 +57,7 @@ Both time filters compare age. A bare `1d` means `<=1d` (within the last 24 hour
 | `--depth <n>`           | Create a shallow clone of the given depth                                                                                               |
 | `--filter <spec>`       | Filter new Git clones (e.g. `blob:none`, `blob:limit=1m`). Requires server support.                                                     |
 | `-Q`, `--quick`         | Shallow single-branch clone (`--depth=1 --single-branch`)                                                                               |
+| `-L`, `--skip-lfs`      | Skip downloading Git LFS objects and leave pointer files (sets `GIT_LFS_SKIP_SMUDGE=1`)                                                 |
 | `--fetch`               | Fetch updates for existing clones instead of skipping                                                                                   |
 | `--pull`                | Pull updates for existing clones (`git pull --rebase`; `jj` behaves like `--fetch`). Combine with `--force` for `--rebase --force`      |
 | `--method <type>`       | Clone method (`ssh`, `https`; default: `ssh`)                                                                                           |

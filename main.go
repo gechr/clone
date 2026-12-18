@@ -170,6 +170,12 @@ func (c *CLI) run() error {
 	c.binGit = binGit
 	c.binJJ = binJJ
 
+	// Every git child process inherits the environment, so this covers the
+	// clone, PR/commit checkouts and --pull alike.
+	if c.SkipLFS {
+		_ = os.Setenv(envGitLFSSkipSmudge, "1")
+	}
+
 	// Best-effort resolve jj for fetch/pull when VCS isn't explicitly set:
 	// per-target detection may discover jj-colocated clones that need it.
 	// Explicit --git or --jj short-circuits this path.
