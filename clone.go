@@ -140,7 +140,7 @@ type cloneCallback struct {
 	lastProgress  int
 	progress      cloneProgress
 	sawProgress   bool
-	transferStats *atomic.Pointer[transferStats] // shared with widget; nil when not verbose
+	transferStats *atomic.Pointer[transferStats] // immutable snapshots shared with the widget
 	update        *clog.Update
 }
 
@@ -158,7 +158,7 @@ func (c *cloneCallback) Progress(p *gitProgress) {
 	c.progress.Git = *p
 	if c.transferStats != nil {
 		if p.Transferring {
-			c.transferStats.Store(&p.Transfer)
+			c.transferStats.Store(new(p.Transfer))
 		} else {
 			c.transferStats.Store(nil)
 		}
@@ -170,8 +170,21 @@ func (c *cloneCallback) LFSProgress(p *lfsProgress) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.progress.LFS = *p
+	c.progress.LFS.record(p)
 	c.sendProgressLocked()
+}
+
+func (c *cloneCallback) watchRemote(ctx context.Context) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { c.awaitRemote(ctx) })
+	return func() {
+		cancel()
+		wg.Wait()
+		if c.transferStats != nil {
+			c.transferStats.Store(nil)
+		}
+	}
 }
 
 // awaitRemote shows how long the remote has kept git silent. Enumerating a
@@ -887,6 +900,9 @@ func (c *Cloner) Run(
 	}
 
 	if c.PullRequest != "" && c.PRHeadRef != "" {
+		if update != nil {
+			update.Msg("Checking out PR").Send()
+		}
 		if prErr := c.checkoutPR(ctx); prErr != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -895,6 +911,9 @@ func (c *Cloner) Run(
 		}
 	}
 	if c.Commit != "" {
+		if update != nil {
+			update.Msg("Checking out commit").Send()
+		}
 		if commitErr := c.checkoutCommit(ctx); commitErr != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -970,6 +989,9 @@ func (c *Cloner) runJJClone(
 	if err := c.runGitClone(ctx, update, stats); err != nil {
 		return err
 	}
+	if update != nil {
+		update.Msg("Initializing jj").Send()
+	}
 	return runCommandInDir(ctx, c.Dest, c.BinJJ, c.jjInitArgs())
 }
 
@@ -1010,9 +1032,8 @@ func (c *Cloner) runGitClone(
 	}
 
 	cb := &cloneCallback{update: update, transferStats: stats}
-	silenceCtx, cancelSilence := context.WithCancel(ctx)
-	defer cancelSilence()
-	go cb.awaitRemote(silenceCtx)
+	cb.progress.noCheckout = c.Mirror
+	defer cb.watchRemote(ctx)()
 
 	lfsCtx, cancelLFS := context.WithCancel(ctx)
 	defer cancelLFS()
@@ -1182,9 +1203,8 @@ func (f *Fetcher) runGitFetch(
 	}
 
 	cb := &cloneCallback{update: update, transferStats: stats}
-	silenceCtx, cancelSilence := context.WithCancel(ctx)
-	defer cancelSilence()
-	go cb.awaitRemote(silenceCtx)
+	cb.progress.noCheckout = !f.Pull || f.VCS == vcsJJ
+	defer cb.watchRemote(ctx)()
 
 	stderrText, parseErr := relayGitProgress(stderr, cb)
 	waitErr := cmd.Wait()
@@ -1204,6 +1224,9 @@ func (f *Fetcher) runJJFetch(
 ) error {
 	if err := f.runGitFetch(ctx, update, stats); err != nil {
 		return err
+	}
+	if update != nil {
+		update.Msg("Importing Git refs").Send()
 	}
 	return runCommandInDir(ctx, "", f.BinJJ, f.jjImportArgs())
 }

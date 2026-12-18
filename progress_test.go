@@ -215,27 +215,6 @@ func TestCloneProgressDisplayCurrent(t *testing.T) {
 			},
 			want: 950,
 		},
-		{
-			name: "lfs checkout",
-			p: cloneProgress{
-				Git: gitProgress{
-					Counted:    phaseProgress{Current: 10, Total: 10},
-					Compressed: phaseProgress{Current: 10, Total: 10},
-					Objects:    phaseProgress{Current: 10, Total: 10},
-					Deltas:     phaseProgress{Current: 10, Total: 10},
-					Files:      phaseProgress{Current: 10, Total: 10},
-				},
-				LFS: lfsProgress{
-					Operation:    "checkout",
-					CurrentFile:  5,
-					TotalFiles:   10,
-					CurrentBytes: 50,
-					TotalBytes:   100,
-					Name:         "asset.bin",
-				},
-			},
-			want: 945,
-		},
 	}
 
 	for _, test := range tests {
@@ -247,50 +226,62 @@ func TestCloneProgressDisplayCurrent(t *testing.T) {
 	}
 }
 
-func TestCloneProgressDisplayTotal(t *testing.T) {
+func TestCloneProgressWithoutCheckout(t *testing.T) {
 	t.Parallel()
-
-	p := cloneProgress{}
-	require.Equal(t, cloneDisplayTotal-filesWeight-checkoutWeight, p.DisplayTotal())
-
-	p.Git.Files = phaseProgress{Current: 1, Total: 2}
-	require.Equal(t, cloneDisplayTotal-checkoutWeight, p.DisplayTotal())
-
-	p.LFS = lfsProgress{CurrentFile: 1, TotalFiles: 2}
-	require.Equal(t, cloneDisplayTotal, p.DisplayTotal())
+	p := cloneProgress{noCheckout: true}
+	p.Git.Deltas = phaseProgress{Current: 10, Total: 10}
+	current, total := p.DisplayState(0)
+	require.Equal(t, 800, total)
+	require.Equal(t, 792, current)
 }
 
-func TestCloneProgressDisplayStateCapsIncompleteTotal(t *testing.T) {
+func TestCloneProgressCheckout(t *testing.T) {
 	t.Parallel()
 
-	p := cloneProgress{
-		Git: gitProgress{
-			Deltas: phaseProgress{Current: 10, Total: 10},
-		},
+	var p cloneProgress
+	var last int
+	check := func(want int) {
+		t.Helper()
+		current, total := p.DisplayState(last)
+		require.Equal(t, cloneDisplayTotal, total)
+		require.Equal(t, want, current)
+		last = current
 	}
 
-	current, total := p.DisplayState(0)
-	require.Equal(t, cloneDisplayTotal-filesWeight-checkoutWeight, total)
-	require.Less(t, current, total)
-	require.Equal(t, pendingProgressValue(total), current)
-}
-
-func TestCloneProgressDisplayStateParksNonLFSCheckoutAtPending(t *testing.T) {
-	t.Parallel()
-
-	p := cloneProgress{
-		Git: gitProgress{
-			Counted:    phaseProgress{Current: 10, Total: 10},
-			Compressed: phaseProgress{Current: 10, Total: 10},
-			Objects:    phaseProgress{Current: 10, Total: 10},
-			Deltas:     phaseProgress{Current: 10, Total: 10},
-			Files:      phaseProgress{Current: 2, Total: 10},
-		},
+	p.Git.Deltas = phaseProgress{Current: 10, Total: 10}
+	check(800)
+	p.Git.Files = phaseProgress{Current: 2, Total: 10}
+	check(820)
+	p.Git.Files.Current = 10
+	check(900)
+	first := lfsProgress{
+		Name:         "large",
+		CurrentFile:  2,
+		TotalFiles:   2,
+		CurrentBytes: 3,
+		TotalBytes:   6,
 	}
-
-	current, total := p.DisplayState(0)
-	require.Equal(t, cloneDisplayTotal-checkoutWeight, total)
-	require.Equal(t, pendingProgressValue(total), current)
+	p.LFS.record(&first)
+	check(925)
+	second := lfsProgress{
+		Name:         "small",
+		CurrentFile:  1,
+		TotalFiles:   2,
+		CurrentBytes: 1,
+		TotalBytes:   2,
+	}
+	p.LFS.record(&second)
+	check(950)
+	first.CurrentBytes = 5
+	p.LFS.record(&first)
+	check(975)
+	p.LFS.record(&first)
+	check(975)
+	first.CurrentBytes = 6
+	p.LFS.record(&first)
+	second.CurrentBytes = 2
+	p.LFS.record(&second)
+	check(990)
 }
 
 func TestCloneProgressMessage(t *testing.T) {
@@ -315,13 +306,23 @@ func TestCloneProgressMessage(t *testing.T) {
 			want: "Checking out",
 		},
 		{
-			name: "checkout before files",
+			name: "resolving",
 			p: cloneProgress{
 				Git: gitProgress{
-					Deltas: phaseProgress{Current: 10, Total: 10},
+					Deltas: phaseProgress{Current: 5, Total: 10},
 				},
 			},
-			want: "Checking out",
+			want: "Resolving deltas",
+		},
+		{
+			name: "receiving",
+			p:    cloneProgress{Git: gitProgress{Objects: phaseProgress{Current: 5, Total: 10}}},
+			want: "Receiving objects",
+		},
+		{
+			name: "compressing",
+			p:    cloneProgress{Git: gitProgress{Compressed: phaseProgress{Current: 5, Total: 10}}},
+			want: "Compressing objects",
 		},
 		{
 			name: "filtering",
@@ -335,14 +336,14 @@ func TestCloneProgressMessage(t *testing.T) {
 		{
 			name: "lfs",
 			p: cloneProgress{
-				LFS: lfsProgress{CurrentFile: 1, TotalFiles: 2},
+				LFS: lfsTransfer{TotalFiles: 2},
 			},
 			want: "Checking out LFS",
 		},
 		{
 			name: "lfs download",
 			p: cloneProgress{
-				LFS: lfsProgress{Operation: "download", CurrentFile: 1, TotalFiles: 2},
+				LFS: lfsTransfer{Operation: "download", TotalFiles: 2},
 			},
 			want: "Downloading LFS",
 		},
@@ -361,7 +362,7 @@ func TestCloneProgressMessage(t *testing.T) {
 					Counted:    phaseProgress{Current: 1, Total: 4},
 				},
 			},
-			want: "Cloning",
+			want: "Counting objects",
 		},
 	}
 

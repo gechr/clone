@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gechr/clog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -104,28 +106,34 @@ func TestClonerJJInitArgs(t *testing.T) {
 	require.Equal(t, want, cloner.jjInitArgs())
 }
 
-func TestCloneCallbackMonotonic(t *testing.T) {
+func TestCloneCallbackProgress(t *testing.T) {
 	t.Parallel()
 
-	// Simulate the high-water mark logic from cloneCallback.Progress
-	// without requiring a real clog.Update.
-	var lastProgress int
-	applyProgress := func(p *gitProgress) int {
-		current := max((cloneProgress{Git: *p}).DisplayCurrent(), lastProgress)
-		lastProgress = current
-		return current
-	}
+	var stats atomic.Pointer[transferStats]
+	group := clog.Group(t.Context())
+	var snapshot *transferStats
+	var first, second int
+	task := group.Add(clog.Bar("Cloning", 1)).
+		Progress(func(_ context.Context, update *clog.Update) error {
+			cb := cloneCallback{update: update, transferStats: &stats}
+			var p gitProgress
+			p.apply("Receiving objects: 80% (80/100), 1.00 MiB | 2.00 MiB/s")
+			cb.Progress(&p)
+			snapshot = stats.Load()
+			first = cb.lastProgress
 
-	// Counting reaches 80%.
-	p := &gitProgress{Counted: phaseProgress{Current: 80, Total: 100}}
-	first := applyProgress(p)
-
-	// Git revises the total upward - naive DisplayCurrent would drop.
-	p.Counted = phaseProgress{Current: 81, Total: 10000}
-	second := applyProgress(p)
-
-	require.GreaterOrEqual(t, second, first)
+			// The parser reuses p and Git may revise the total upward.
+			p.apply("Receiving objects: 1% (81/10000), 3.00 MiB | 4.00 MiB/s")
+			cb.Progress(&p)
+			second = cb.lastProgress
+			return nil
+		})
+	require.NoError(t, group.Wait().Silent())
+	require.NoError(t, task.Silent())
 	require.Equal(t, first, second)
+	require.NotNil(t, snapshot)
+	require.Equal(t, readTransferStats("(80/100), 1.00 MiB | 2.00 MiB/s"), *snapshot)
+	require.Equal(t, readTransferStats("(81/10000), 3.00 MiB | 4.00 MiB/s"), *stats.Load())
 }
 
 func TestCloneCallbackAwaitRemoteStopsOnCancel(t *testing.T) {

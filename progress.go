@@ -59,12 +59,13 @@ type lfsProgress struct {
 }
 
 type cloneProgress struct {
-	Git gitProgress
-	LFS lfsProgress
+	Git        gitProgress
+	LFS        lfsTransfer
+	noCheckout bool
 }
 
 const (
-	cloneDisplayTotal = 1000
+	cloneDisplayTotal = countWeight + compressWeight + receiveWeight + deltasWeight + filesWeight + checkoutWeight
 	progressPercent   = 100
 	countWeight       = 100
 	compressWeight    = 100
@@ -153,7 +154,7 @@ func (p cloneProgress) DisplayCurrent() int {
 			receiveWeight +
 			deltasWeight +
 			filesWeight +
-			displayLFSPhaseValue(p.LFS, checkoutWeight)
+			p.LFS.value(checkoutWeight)
 	case p.Git.FilterContent.Total > 0:
 		return countWeight +
 			compressWeight +
@@ -185,26 +186,15 @@ func (p cloneProgress) DisplayCurrent() int {
 	}
 }
 
-func (p cloneProgress) DisplayTotal() int {
-	total := cloneDisplayTotal
-	if p.Git.Files.Total == 0 {
-		total -= filesWeight
-	}
-	if !p.HasCheckoutProgress() {
-		total -= checkoutWeight
-	}
-	return total
-}
-
+// Keep a fixed scale as Git discovers checkout and LFS work. Only the
+// caller knows when follow-up commands have finished and can report 100%.
 func (p cloneProgress) DisplayState(lastProgress int) (int, int) {
-	total := p.DisplayTotal()
-	current := max(p.DisplayCurrent(), lastProgress)
-	if total > 1 && p.ShouldParkAtPending() {
-		current = pendingProgressValue(total)
-	} else if total > 1 && current >= total {
-		current = pendingProgressValue(total)
+	total := cloneDisplayTotal
+	if p.noCheckout {
+		total -= filesWeight + checkoutWeight
 	}
-	return current, total
+	current := max(p.DisplayCurrent(), lastProgress)
+	return min(current, pendingProgressValue(total)), total
 }
 
 func (p cloneProgress) Message() string {
@@ -218,10 +208,16 @@ func (p cloneProgress) Message() string {
 		}
 	case p.Git.FilterContent.Total > 0:
 		return "Checking out LFS"
-	case p.Git.Files.Total > 0 && p.Git.Files.Current == p.Git.Files.Total:
+	case p.Git.Files.Total > 0:
 		return "Checking out"
-	case p.Git.Deltas.Total > 0 && p.Git.Deltas.Current == p.Git.Deltas.Total:
-		return "Checking out"
+	case p.Git.Deltas.Total > 0:
+		return "Resolving deltas"
+	case p.Git.Objects.Total > 0:
+		return "Receiving objects"
+	case p.Git.Compressed.Total > 0:
+		return "Compressing objects"
+	case p.Git.Counted.Total > 0:
+		return "Counting objects"
 	case p.EnumeratedObjects() > 0:
 		return "Enumerating objects"
 	default:
@@ -239,16 +235,6 @@ func (p cloneProgress) EnumeratedObjects() int {
 	return p.Git.Enumerated
 }
 
-func (p cloneProgress) HasCheckoutProgress() bool {
-	return p.LFS.TotalFiles > 0 || p.Git.FilterContent.Total > 0
-}
-
-func (p cloneProgress) ShouldParkAtPending() bool {
-	return !p.HasCheckoutProgress() &&
-		p.Git.Deltas.Total > 0 &&
-		p.Git.Deltas.Current == p.Git.Deltas.Total
-}
-
 func pendingProgressValue(total int) int {
 	return total - max(1, total/progressPercent)
 }
@@ -263,24 +249,40 @@ func displayPhaseValue(phase phaseProgress, weight int) int {
 	return current * weight / phase.Total
 }
 
-func displayLFSPhaseValue(progress lfsProgress, weight int) int {
-	if progress.TotalFiles <= 0 || weight <= 0 {
+// LFS can update several files concurrently. A file number is not a
+// completion count, so accumulate each file's latest byte counts.
+type lfsTransfer struct {
+	Operation  string
+	TotalFiles int
+	files      map[string]lfsBytes
+	current    int64
+	total      int64
+}
+
+type lfsBytes struct {
+	current int64
+	total   int64
+}
+
+func (l *lfsTransfer) record(p *lfsProgress) {
+	if l.files == nil || l.Operation != p.Operation {
+		*l = lfsTransfer{Operation: p.Operation, files: make(map[string]lfsBytes)}
+	}
+	l.TotalFiles = p.TotalFiles
+	prev := l.files[p.Name]
+	next := lfsBytes{current: min(p.CurrentBytes, p.TotalBytes), total: p.TotalBytes}
+	l.files[p.Name] = next
+	l.current += next.current - prev.current
+	l.total += next.total - prev.total
+}
+
+func (l *lfsTransfer) value(weight int) int {
+	if l.TotalFiles <= 0 || l.total <= 0 {
 		return 0
 	}
-
-	totalFiles := max(progress.TotalFiles, 1)
-	currentFile := min(max(progress.CurrentFile, 1), totalFiles)
-	completedFiles := currentFile - 1
-
-	numerator := int64(completedFiles)
-	denominator := int64(totalFiles)
-	if progress.TotalBytes > 0 {
-		currentBytes := min(max(progress.CurrentBytes, 0), progress.TotalBytes)
-		numerator = numerator*progress.TotalBytes + currentBytes
-		denominator *= progress.TotalBytes
-	}
-
-	return int(numerator * int64(weight) / denominator)
+	// Estimate unseen files at the mean observed size until all sizes are known.
+	known := float64(min(len(l.files), l.TotalFiles)) / float64(l.TotalFiles)
+	return int(float64(weight) * known * float64(l.current) / float64(l.total))
 }
 
 func relayGitProgress(src io.Reader, cb gitCallback) (string, error) {
