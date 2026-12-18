@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync"
 
 	"github.com/alecthomas/kong"
 	"github.com/cli/go-gh/v2/pkg/auth"
@@ -185,17 +186,13 @@ func (c *CLI) run() error {
 		cancel(errInterrupted)
 	})
 
-	var lister repoLister
 	var targets []CloneTarget
 	var baseDir string
 
 	targets, baseDir, err := resolveCloneTargets(
 		ctx,
 		c,
-		lazyRepoLister(func() (repoLister, error) {
-			if lister != nil {
-				return lister, nil
-			}
+		lazyRepoLister(sync.OnceValues(func() (repoLister, error) {
 			// With a token, use GraphQL (5,000 req/hour). Without one, fall
 			// back to the anonymous REST API: GraphQL has no unauthenticated
 			// tier, whereas REST permits anonymous access at 60 req/hour. The
@@ -203,16 +200,10 @@ func (c *CLI) run() error {
 			// tokenless path stays seamless until auth genuinely matters.
 			if token := githubToken(); token != "" {
 				_ = os.Setenv("GH_TOKEN", token)
-				nextLister, listerErr := newGraphQLRepoLister()
-				if listerErr != nil {
-					return nil, listerErr
-				}
-				lister = nextLister
-			} else {
-				lister = newRESTRepoLister()
+				return newGraphQLRepoLister()
 			}
-			return lister, nil
-		}),
+			return newRESTRepoLister(), nil
+		})),
 	)
 	if c.Temp && baseDir != "" {
 		defer func() { _ = os.Remove(baseDir) }() // remove temp dir if empty

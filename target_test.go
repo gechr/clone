@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gechr/forge"
 	xslices "github.com/gechr/x/slices"
@@ -1104,4 +1108,72 @@ func TestDedupeRequestsByForge(t *testing.T) {
 		{Owner: "sample", Name: "tool", Host: "git.example.org"},
 	}
 	require.Equal(t, []repoRequest{repos[0], repos[2]}, dedupeRequests(repos, forge.HostGitHub))
+}
+
+type parallelLister struct {
+	fakeRepoLister
+
+	started atomic.Int32
+	release chan struct{}
+}
+
+func (l *parallelLister) wait(ctx context.Context) error {
+	if l.started.Add(1) == 2 {
+		close(l.release)
+	}
+	select {
+	case <-l.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l *parallelLister) ListOwnerRepos(
+	ctx context.Context,
+	owner string,
+	_ repoListOptions,
+) ([]repoInfo, error) {
+	if err := l.wait(ctx); err != nil {
+		return nil, err
+	}
+	return []repoInfo{{Owner: owner, Name: "tool"}}, nil
+}
+
+func (l *parallelLister) ResolvePR(ctx context.Context, _, _ string, number int) (prInfo, error) {
+	if err := l.wait(ctx); err != nil {
+		return prInfo{}, err
+	}
+	return prInfo{HeadRefName: fmt.Sprintf("topic-%d", number)}, nil
+}
+
+func TestParallelLookups(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		repos []string
+		want  []string
+	}{
+		{"owners", []string{"second/all", "first/all"}, []string{"second/tool", "first/tool"}},
+		{"pull requests", []string{"team/tool#3", "team/tool#1"}, []string{"team/tool#3", "team/tool#1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			cli := &CLI{Repos: tc.repos, OwnerDir: true, Parallelism: 2, Visibility: keywordAll}
+			lister := &parallelLister{release: make(chan struct{})}
+			var calls atomic.Int32
+			lazy := lazyRepoLister(sync.OnceValues(func() (repoLister, error) {
+				calls.Add(1)
+				return lister, nil
+			}))
+			targets, _, err := resolveCloneTargets(ctx, cli, lazy)
+			require.NoError(t, err)
+			require.Equal(t, int32(1), calls.Load())
+			require.Equal(t, tc.want, xslices.Map(targets, func(target CloneTarget) string {
+				return filepath.ToSlash(target.Dest)
+			}))
+		})
+	}
 }

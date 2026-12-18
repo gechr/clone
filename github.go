@@ -53,6 +53,13 @@ func (opts repoListOptions) matchesActivity(pushed, updated time.Time) bool {
 	return opts.Pushed.matches(opts.Now, pushed) && opts.Updated.matches(opts.Now, updated)
 }
 
+func (opts repoListOptions) topicSelection() string {
+	if len(opts.TopicFilters) == 0 {
+		return ""
+	}
+	return "repositoryTopics(first: 100) { nodes { topic { name } } }"
+}
+
 type repoInfo struct {
 	Language   string
 	Name       string
@@ -85,7 +92,7 @@ func (l *graphQLRepoLister) ListOwnerRepos(
 	owner string,
 	opts repoListOptions,
 ) ([]repoInfo, error) {
-	const query = `
+	query := fmt.Sprintf(`
 query OwnerRepos($owner: String!, $endCursor: String) {
   repositoryOwner(login: $owner) {
     repositories(
@@ -104,11 +111,7 @@ query OwnerRepos($owner: String!, $endCursor: String) {
         updatedAt
         stargazerCount
         primaryLanguage { name }
-        repositoryTopics(first: 100) {
-          nodes {
-            topic { name }
-          }
-        }
+        %s
       }
       pageInfo {
         hasNextPage
@@ -116,7 +119,7 @@ query OwnerRepos($owner: String!, $endCursor: String) {
       }
     }
   }
-}`
+}`, opts.topicSelection())
 
 	var repos []repoInfo
 	var cursor *string
@@ -240,11 +243,7 @@ query($endCursor: String) {
         updatedAt
         stargazerCount
         primaryLanguage { name }
-        repositoryTopics(first: 100) {
-          nodes {
-            topic { name }
-          }
-        }
+        %s
       }
       pageInfo {
         hasNextPage
@@ -252,7 +251,7 @@ query($endCursor: String) {
       }
     }
   }
-}`, connection)
+}`, connection, opts.topicSelection())
 
 	var repos []repoInfo
 	var cursor *string

@@ -27,6 +27,9 @@ func TestGraphQLActivityFilters(t *testing.T) {
 			require.NoError(t, parseArgs(buildParser(&cli), args))
 			lister := &graphQLRepoLister{
 				query: func(_ context.Context, query string, _ map[string]any, out any) error {
+					if strings.Contains(query, "repositoryTopics") {
+						return fmt.Errorf("unneeded topic selection")
+					}
 					if !strings.Contains(query, "pushedAt") ||
 						!strings.Contains(query, "updatedAt") {
 						return fmt.Errorf("missing activity fields")
@@ -55,4 +58,19 @@ func TestGraphQLActivityFilters(t *testing.T) {
 			require.Equal(t, "metadata", targets[0].Repo)
 		})
 	}
+}
+
+func TestGraphQLTopicSelection(t *testing.T) {
+	t.Parallel()
+	lister := &graphQLRepoLister{
+		query: func(_ context.Context, query string, _ map[string]any, _ any) error {
+			require.Equal(t, 1, strings.Count(query, "repositoryTopics(first: 100)"))
+			return context.Canceled
+		},
+	}
+	opts := repoListOptions{TopicFilters: [][]string{{"docs"}}}
+	_, err := lister.ListOwnerRepos(t.Context(), "sample", opts)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = lister.ListViewerRepos(t.Context(), viewerWatching, opts)
+	require.ErrorIs(t, err, context.Canceled)
 }

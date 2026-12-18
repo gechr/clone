@@ -16,6 +16,7 @@ import (
 	"github.com/gechr/forge"
 	xmaps "github.com/gechr/x/maps"
 	xslices "github.com/gechr/x/slices"
+	xsync "github.com/gechr/x/sync"
 )
 
 type repoRequest struct {
@@ -507,27 +508,34 @@ func resolveCloneTargets(
 	repoIndex := make(map[string]map[string]repoInfo)
 	if needQuery {
 		opts := cli.repoListOptions()
-		for _, owner := range requestedOwners(requests) {
-			var ownerRepos []repoInfo
-			s := fetchSpinner(owner, cli)
-			listErr := s.Wait(ctx, func(_ context.Context) error {
-				var listErr error
-				ownerRepos, listErr = lister.ListOwnerRepos(ctx, owner, opts)
+		owners := requestedOwners(requests)
+		batches := make([][]repoInfo, len(owners))
+		listErr := fetchSpinner(owners, cli).Wait(ctx, func(ctx context.Context) error {
+			ctx, cancel := context.WithCancelCause(ctx)
+			defer cancel(nil)
+			xsync.Parallel(cli.Parallelism, len(owners), func(i int) {
+				if ctx.Err() != nil {
+					return
+				}
+				repos, listErr := lister.ListOwnerRepos(ctx, owners[i], opts)
 				if listErr != nil {
-					return listErr
+					cancel(listErr)
+					return
 				}
-				if len(ownerRepos) == 0 {
-					return &userError{msg: "No repositories matched"}
+				if len(repos) == 0 {
+					cancel(&userError{msg: "No repositories matched for " + owners[i]})
+					return
 				}
-				return nil
-			}).
-				OnSuccessLevel(clog.LevelSuccess).
-				Msg("Fetched")
-			if listErr != nil {
-				return nil, baseDir, errSilent
-			}
-			index := make(map[string]repoInfo, len(ownerRepos))
-			for _, repo := range ownerRepos {
+				batches[i] = repos
+			})
+			return context.Cause(ctx)
+		}).OnSuccessLevel(clog.LevelSuccess).Msg("Fetched")
+		if listErr != nil {
+			return nil, baseDir, errSilent
+		}
+		for i, owner := range owners {
+			index := make(map[string]repoInfo, len(batches[i]))
+			for _, repo := range batches[i] {
 				index[repo.Name] = repo
 			}
 			repoIndex[owner] = index
@@ -561,11 +569,20 @@ func resolveCloneTargets(
 	if len(selected) == 0 {
 		return nil, baseDir, &userError{msg: "Filter returned no repositories"}
 	}
+	if !hasPR {
+		targets, buildErr := buildTargetsFromRequests(cli, baseDir, selected)
+		return targets, baseDir, buildErr
+	}
 
-	kept := selected[:0]
-	for _, req := range selected {
+	type prLookup struct {
+		index  int
+		number int
+		info   prInfo
+		err    error
+	}
+	var lookups []prLookup
+	for i, req := range selected {
 		if req.PullRequest == "" {
-			kept = append(kept, req)
 			continue
 		}
 		number, numErr := strconv.Atoi(req.PullRequest)
@@ -577,7 +594,28 @@ func resolveCloneTargets(
 				req.Name,
 			)
 		}
-		info, resolveErr := lister.ResolvePR(ctx, req.Owner, req.Name, number)
+		lookups = append(lookups, prLookup{index: i, number: number})
+	}
+	xsync.Parallel(cli.Parallelism, len(lookups), func(i int) {
+		if ctx.Err() != nil {
+			return
+		}
+		lookup := &lookups[i]
+		req := selected[lookup.index]
+		lookup.info, lookup.err = lister.ResolvePR(ctx, req.Owner, req.Name, lookup.number)
+	})
+	if ctx.Err() != nil {
+		return nil, baseDir, ctx.Err()
+	}
+	// Apply results and warnings in the original argument order.
+	kept := selected[:0]
+	for _, req := range selected {
+		if req.PullRequest == "" {
+			kept = append(kept, req)
+			continue
+		}
+		info, resolveErr := lookups[0].info, lookups[0].err
+		lookups = lookups[1:]
 		if resolveErr != nil {
 			reason := resolveErr.Error()
 			if inner := errors.Unwrap(resolveErr); inner != nil {
@@ -703,9 +741,13 @@ func formatTopicFilters(filters [][]string) string {
 	return formatAND(parts)
 }
 
-func fetchSpinner(owner string, cli *CLI) *fx.Builder {
-	s := clog.Spinner("Fetching").
-		Link(keyOwner, "https://github.com/"+owner, owner)
+func fetchSpinner(owners []string, cli *CLI) *fx.Builder {
+	s := clog.Spinner("Fetching")
+	if len(owners) == 1 {
+		s = s.Link(keyOwner, "https://github.com/"+owners[0], owners[0])
+	} else {
+		s = s.Str("owners", strings.Join(owners, ", "))
+	}
 	if f := formatTopicFilters(cli.LanguageFilters); f != "" {
 		s = s.Str(pluralize("language", cli.LanguageFilters), f)
 	}
