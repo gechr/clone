@@ -108,8 +108,9 @@ type Cloner struct {
 	Tag          string
 	VCS          string
 
-	Done bool
-	Err  error
+	original os.FileInfo
+	Done     bool
+	Err      error
 }
 
 func NewCloner(target CloneTarget) *Cloner {
@@ -625,10 +626,6 @@ func executeClones(ctx context.Context, cli *CLI, baseDir string, targets []Clon
 		)
 	}
 
-	if execErr != nil {
-		cleanupIncompleteClones(cloners)
-	}
-
 	return execErr
 }
 
@@ -648,6 +645,11 @@ func prepareCloners(
 	cloners := make([]*Cloner, 0, len(targets))
 	var fetchers []*Fetcher
 	var skipped []CloneTarget
+	if opts.Force && !opts.Fetch {
+		if err := checkReplacementPaths(targets); err != nil {
+			return nil, nil, err
+		}
+	}
 	for _, target := range targets {
 		if !opts.DryRun {
 			if err := ensureCloneParent(target.Dest); err != nil {
@@ -675,20 +677,20 @@ func prepareCloners(
 			skipped = append(skipped, target)
 			continue
 		}
+		cloner := NewCloner(target)
 		if exists {
-			if !isReplaceable(target.Dest) {
+			cloner.original, err = os.Lstat(target.Dest)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !cloner.original.IsDir() || !isReplaceable(target.Dest) {
 				return nil, nil, fmt.Errorf(
 					"refusing to overwrite %s: not a clone (remove it yourself if you meant to replace it)",
 					target.Dest,
 				)
 			}
-			if !opts.DryRun {
-				if err := os.RemoveAll(target.Dest); err != nil {
-					return nil, nil, fmt.Errorf("removing existing clone %s: %w", target.Dest, err)
-				}
-			}
 		}
-		cloners = append(cloners, NewCloner(target))
+		cloners = append(cloners, cloner)
 	}
 	if opts.Notice && len(skipped) > 0 {
 		links := make([]clog.Link, len(skipped))
@@ -880,14 +882,7 @@ func (c *Cloner) Run(
 		update.SetTotal(1).SetProgress(0).Send()
 	}
 
-	var err error
-	switch c.VCS {
-	case vcsJJ:
-		err = c.runJJClone(ctx, update, stats)
-	default:
-		err = c.runGitClone(ctx, update, stats)
-	}
-	if err != nil {
+	if err := c.stageClone(ctx, update, stats); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -901,29 +896,6 @@ func (c *Cloner) Run(
 		return err
 	}
 
-	if c.PullRequest != "" && c.PRHeadRef != "" {
-		if update != nil {
-			update.Msg("Checking out PR").Send()
-		}
-		if prErr := c.checkoutPR(ctx); prErr != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return prErr
-		}
-	}
-	if c.Commit != "" {
-		if update != nil {
-			update.Msg("Checking out commit").Send()
-		}
-		if commitErr := c.checkoutCommit(ctx); commitErr != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return commitErr
-		}
-	}
-
 	c.Done = true
 	if update != nil {
 		update.SetTotal(1).SetProgress(1).Send()
@@ -933,6 +905,34 @@ func (c *Cloner) Run(
 			SetTotal(1).
 			SetProgress(1).
 			Send()
+	}
+	return nil
+}
+
+func (c *Cloner) clone(
+	ctx context.Context,
+	update *clog.Update,
+	stats *atomic.Pointer[transferStats],
+) error {
+	if c.VCS == vcsJJ {
+		if err := c.runJJClone(ctx, update, stats); err != nil {
+			return err
+		}
+	} else if err := c.runGitClone(ctx, update, stats); err != nil {
+		return err
+	}
+
+	if c.PullRequest != "" && c.PRHeadRef != "" {
+		if update != nil {
+			update.Msg("Checking out PR").Send()
+		}
+		return c.checkoutPR(ctx)
+	}
+	if c.Commit != "" {
+		if update != nil {
+			update.Msg("Checking out commit").Send()
+		}
+		return c.checkoutCommit(ctx)
 	}
 	return nil
 }
@@ -1263,14 +1263,6 @@ func (f *Fetcher) DryRunCommand() string {
 	return strings.Join(lines, dryRunSep())
 }
 
-func cleanupIncompleteClones(cloners []*Cloner) {
-	for _, c := range cloners {
-		if !c.Done {
-			_ = os.RemoveAll(c.Dest)
-		}
-	}
-}
-
 func ensureCloneParent(dest string) error {
 	parent := filepath.Dir(dest)
 	if parent == "." || parent == "" {
@@ -1286,7 +1278,20 @@ func ensureCloneParent(dest string) error {
 // like `clone owner/repo=~/Documents --force` would delete an unrelated tree.
 // Anything else is refused and left for the user to remove deliberately.
 func isReplaceable(dest string) bool {
-	return detectVCS(dest, "") != "" || isBareRepo(dest) || isEmptyDir(dest)
+	for _, path := range []string{".git", filepath.Join(".jj", "repo")} {
+		if info, err := os.Lstat(filepath.Join(dest, path)); err == nil && !info.IsDir() {
+			return false
+		}
+	}
+	gitDir := filepath.Join(dest, ".git")
+	if detectVCS(dest, "") == "" {
+		if !isBareRepo(dest) {
+			return isEmptyDir(dest)
+		}
+		gitDir = dest
+	}
+	entries, err := os.ReadDir(filepath.Join(gitDir, "worktrees"))
+	return os.IsNotExist(err) || (err == nil && len(entries) == 0)
 }
 
 // isBareRepo reports whether dir is a bare repository. Mirror clones carry no

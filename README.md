@@ -72,7 +72,7 @@ Both time filters compare age. A bare `1d` means `<=1d` (within the last 24 hour
 | `-D`, `--owner-dir`        | Clone into a subdirectory named after the repository owner                 |
 | `-T`, `--temp`             | Clone into a temporary directory                                           |
 | `--print`                  | Print temp directory path to stdout (requires `--temp`; implies `--quiet`) |
-| `-f`, `--force`            | Overwrite existing clones                                                  |
+| `-f`, `--force`            | Keep the old clone until the new checkout succeeds                         |
 | `-n`, `--dry`              | Show what would be cloned without cloning                                  |
 | `-P`, `--parallelism <n>`  | Number of parallel clones (default: `20`)                                  |
 | `-q`, `--quiet`            | Suppress informational output                                              |

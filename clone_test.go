@@ -738,7 +738,8 @@ func TestPrepareClonersForceReplacesClone(t *testing.T) {
 	cloners, _, err := prepareCloners(targets, prepareCloneOpts{Force: true})
 	require.NoError(t, err)
 	require.Len(t, cloners, 1)
-	require.NoDirExists(t, dir, "an existing clone is removed before recloning")
+	require.DirExists(t, filepath.Join(dir, ".git"))
+	require.NotNil(t, cloners[0].original)
 }
 
 func TestPrepareClonersForceReplacesMirror(t *testing.T) {
@@ -760,5 +761,66 @@ func TestPrepareClonersForceReplacesMirror(t *testing.T) {
 	cloners, _, err := prepareCloners(targets, prepareCloneOpts{Force: true})
 	require.NoError(t, err)
 	require.Len(t, cloners, 1)
-	require.NoDirExists(t, dir, "an existing mirror clone is removed before recloning")
+	require.FileExists(t, filepath.Join(dir, "HEAD"))
+	require.NotNil(t, cloners[0].original)
+}
+
+func TestForcePreservesOriginal(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dest := filepath.Join(root, "repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(dest, ".git"), 0o755))
+	keep := filepath.Join(dest, "notes.txt")
+	require.NoError(t, os.WriteFile(keep, []byte("local"), 0o644))
+	first := CloneTarget{Dest: dest, BinGit: filepath.Join(root, "missing"), Source: "sample"}
+	cli := &CLI{Force: true, Quiet: true, Parallelism: 1}
+	plain := filepath.Join(root, "plain")
+	require.NoError(t, os.WriteFile(plain, []byte("keep"), 0o644))
+	for _, other := range []string{plain, filepath.Join(dest, "nested")} {
+		_, _, err := prepareCloners(
+			[]CloneTarget{first, {Dest: other}},
+			prepareCloneOpts{Force: true},
+		)
+		require.Error(t, err)
+		require.FileExists(t, keep)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, executeClones(ctx, cli, root, []CloneTarget{first}), context.Canceled)
+	require.FileExists(t, keep)
+	require.Error(t, executeClones(t.Context(), cli, root, []CloneTarget{first}))
+	require.FileExists(t, keep)
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+}
+
+func TestForceInstallsFinishedClone(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	src := filepath.Join(root, "source")
+	dest := filepath.Join(root, "repo")
+	require.NoError(t, runCommandInDir(t.Context(), root, "git", []string{"init", "--bare", src}))
+	require.NoError(t, os.MkdirAll(filepath.Join(dest, ".git"), 0o755))
+	keep := filepath.Join(dest, "notes.txt")
+	require.NoError(t, os.WriteFile(keep, []byte("local"), 0o644))
+	target := CloneTarget{
+		Dest:   dest,
+		BinGit: "git",
+		Source: src,
+		VCS:    vcsJJ,
+		BinJJ:  filepath.Join(root, "missing"),
+	}
+	opts := prepareCloneOpts{Force: true}
+	cloners, _, err := prepareCloners([]CloneTarget{target}, opts)
+	require.NoError(t, err)
+	require.Error(t, cloners[0].Run(t.Context(), nil, nil))
+	require.FileExists(t, keep)
+
+	target.VCS = vcsGit
+	cloners, _, err = prepareCloners([]CloneTarget{target}, opts)
+	require.NoError(t, err)
+	require.NoError(t, cloners[0].Run(t.Context(), nil, nil))
+	require.NoFileExists(t, keep)
+	require.FileExists(t, filepath.Join(dest, ".git", "HEAD"))
 }
