@@ -671,7 +671,31 @@ func TestIsReplaceable(t *testing.T) {
 	}
 }
 
-func TestPrepareClonersForceRefusesNonClone(t *testing.T) {
+func TestExecuteClonesDryRunForce(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))
+	keep := filepath.Join(dir, "notes.txt")
+	require.NoError(t, os.WriteFile(keep, []byte("local changes"), 0o644))
+	mirror := mkBareRepo(t, t.TempDir())
+	parent := filepath.Join(t.TempDir(), "missing")
+
+	targets := []CloneTarget{
+		{BinGit: "git", Source: "owner/repo", Dest: dir, VCS: vcsGit},
+		{BinGit: "git", Source: "owner/mirror", Dest: mirror, Mirror: true, VCS: vcsGit},
+		{BinGit: "git", Source: "owner/new", Dest: filepath.Join(parent, "new"), VCS: vcsGit},
+	}
+
+	err := executeClones(t.Context(), &CLI{DryRun: true, Force: true}, "", targets)
+	require.NoError(t, err)
+	require.DirExists(t, filepath.Join(dir, ".git"))
+	require.FileExists(t, keep)
+	require.FileExists(t, filepath.Join(mirror, "HEAD"))
+	require.NoDirExists(t, parent)
+}
+
+func TestExecuteClonesForceRefusesNonClone(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -682,13 +706,15 @@ func TestPrepareClonersForceRefusesNonClone(t *testing.T) {
 		{BinGit: "git", Slug: "owner/repo", Label: "owner/repo", Dest: dir, VCS: vcsGit},
 	}
 
-	_, _, err := prepareCloners(targets, prepareCloneOpts{Force: true})
-	require.EqualError(
-		t,
-		err,
-		"refusing to overwrite "+dir+": not a clone (remove it yourself if you meant to replace it)",
-	)
-	require.FileExists(t, keep, "the refused directory must be left untouched")
+	for _, dryRun := range []bool{false, true} {
+		err := executeClones(t.Context(), &CLI{Force: true, DryRun: dryRun}, "", targets)
+		require.EqualError(
+			t,
+			err,
+			"refusing to overwrite "+dir+": not a clone (remove it yourself if you meant to replace it)",
+		)
+		require.FileExists(t, keep, "the refused directory must be left untouched")
+	}
 }
 
 func TestPrepareClonersForceReplacesClone(t *testing.T) {

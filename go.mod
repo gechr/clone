@@ -11,12 +11,12 @@ require (
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/cli/go-gh/v2 v2.17.1
 	github.com/gechr/clib v0.9.2
-	github.com/gechr/clive v0.5.0
-	github.com/gechr/clog v0.19.1
+	github.com/gechr/clive v0.5.1
+	github.com/gechr/clog v0.19.2
 	github.com/gechr/conductor v0.2.1
 	github.com/gechr/forge v0.0.10
 	github.com/gechr/gorules v0.0.5
-	github.com/gechr/x v0.8.1
+	github.com/gechr/x v0.8.2
 	github.com/quasilyte/go-ruleguard/dsl v0.3.23
 	github.com/stretchr/testify v1.12.1
 )
@@ -233,8 +233,8 @@ require (
 	golang.org/x/exp/typeparams v0.0.0-20260811152304-ee035b5b010f // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/term v0.48.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect

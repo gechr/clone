@@ -563,12 +563,12 @@ func logFetchResult(all, failed []*Fetcher) {
 
 func executeClones(ctx context.Context, cli *CLI, baseDir string, targets []CloneTarget) error {
 	cloners, fetchers, err := prepareCloners(targets, prepareCloneOpts{
-		Notice:        !cli.Quiet,
-		CreateParents: !cli.DryRun,
-		Force:         cli.Force,
-		Fetch:         cli.Fetch || cli.Pull,
-		Pull:          cli.Pull,
-		RespectVCS:    cli.explicitVCS,
+		Notice:     !cli.Quiet,
+		DryRun:     cli.DryRun,
+		Force:      cli.Force,
+		Fetch:      cli.Fetch || cli.Pull,
+		Pull:       cli.Pull,
+		RespectVCS: cli.explicitVCS,
 	})
 	if err != nil {
 		return err
@@ -618,12 +618,12 @@ func executeClones(ctx context.Context, cli *CLI, baseDir string, targets []Clon
 }
 
 type prepareCloneOpts struct {
-	Notice        bool
-	CreateParents bool
-	Force         bool
-	Fetch         bool
-	Pull          bool
-	RespectVCS    bool
+	Notice     bool
+	DryRun     bool
+	Force      bool
+	Fetch      bool
+	Pull       bool
+	RespectVCS bool
 }
 
 func prepareCloners(
@@ -634,7 +634,7 @@ func prepareCloners(
 	var fetchers []*Fetcher
 	var skipped []CloneTarget
 	for _, target := range targets {
-		if opts.CreateParents {
+		if !opts.DryRun {
 			if err := ensureCloneParent(target.Dest); err != nil {
 				return nil, nil, err
 			}
@@ -667,8 +667,10 @@ func prepareCloners(
 					target.Dest,
 				)
 			}
-			if err := os.RemoveAll(target.Dest); err != nil {
-				return nil, nil, fmt.Errorf("removing existing clone %s: %w", target.Dest, err)
+			if !opts.DryRun {
+				if err := os.RemoveAll(target.Dest); err != nil {
+					return nil, nil, fmt.Errorf("removing existing clone %s: %w", target.Dest, err)
+				}
 			}
 		}
 		cloners = append(cloners, NewCloner(target))
