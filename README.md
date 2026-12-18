@@ -38,12 +38,16 @@ go install github.com/gechr/clone@latest
 | `--forked`                | Include forked repositories                                             |
 | `-l`, `--language <lang>` | Filter by primary language (repeatable, matches any)                    |
 | `-t`, `--topic <topic>`   | Filter by topic (`a,b` = `AND`, `a/b` = `OR`, repeated flags = `AND`)   |
+| `--pushed <duration>`     | Filter by time since last push (e.g. `2w`, `>1y`)                       |
+| `--updated <duration>`    | Filter by time since last update, including metadata edits              |
 | `--stars <expr>`          | Filter by star count (e.g. `5`, `>=5`, `<10`, `5..50`)                  |
 | `--visibility <type>`     | Filter by visibility (`all`, `public`, `private`, `internal`)           |
 | `-i <regex>`              | Only clone repositories matching regex (repeatable)                     |
 | `--include <name>`        | Only clone repository by exact name (repeatable)                        |
 | `-e <regex>`              | Skip repositories matching regex (repeatable)                           |
 | `--exclude <name>`        | Skip repository by exact name (repeatable)                              |
+
+Both time filters compare age. A bare `1d` means `<=1d` (within the last 24 hours). Use `<`, `<=`, `>`, or `>=` for explicit comparisons. Quote comparisons in the shell. Durations support units such as `m` (minutes), `h`, `d`, `w`, and `y`. If you supply both flags, repositories must match both. `--pushed` excludes repositories without a recorded push.
 
 ### Clone options
 
@@ -95,6 +99,12 @@ clone owner/repo-one owner/repo-two
 
 # Clone all Go repositories
 clone --language=Go
+
+# Clone repositories pushed within the last two weeks
+clone --pushed=2w
+
+# Clone recently updated repositories with no push in over a year
+clone --updated '<1d' --pushed '>1y'
 
 # Clone repos that have both topics
 clone -t backend,cli

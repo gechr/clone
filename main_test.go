@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/alecthomas/kong"
 	"github.com/gechr/clog"
@@ -85,6 +86,56 @@ func parseArgs(parser *kong.Kong, args []string) error {
 		return fmt.Errorf("parser target is not *CLI")
 	}
 	return cli.afterParse(kctx)
+}
+
+func TestBuildParserActivityFilters(t *testing.T) {
+	t.Setenv("CLONE_OWNER", "")
+	t.Setenv("CLONE_FORGE", "")
+	for _, flag := range []string{"--pushed", "--updated"} {
+		var cli CLI
+		require.NoError(t, parseArgs(buildParser(&cli), []string{flag, "1y2w3d4h"}))
+		const age = (365+2*7+3)*24*time.Hour + 4*time.Hour
+		require.Equal(t, age, cli.Pushed.age+cli.Updated.age)
+		require.True(t, requiresRepoQuery(&cli, []repoRequest{{Name: "repo"}}))
+
+		for _, value := range []string{"", "0", "-1d", "1d1w", "bad", "><1d", "<="} {
+			var invalid CLI
+			require.Error(
+				t,
+				parseArgs(buildParser(&invalid), []string{flag + "=" + value, "owner/repo"}),
+			)
+		}
+		var other CLI
+		require.EqualError(
+			t,
+			parseArgs(buildParser(&other), []string{"--forge=gitlab", flag, "2w", "owner/repo"}),
+			flag+" is only currently supported for GitHub hosts",
+		)
+	}
+}
+
+func TestAgeFilter(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	boundary := now.Add(-24 * time.Hour)
+	for _, test := range []struct {
+		expr                string
+		newer, equal, older bool
+	}{
+		{"1d", true, true, false},
+		{"<1d", true, false, false},
+		{"<=1d", true, true, false},
+		{">1d", false, false, true},
+		{">=1d", false, true, true},
+	} {
+		var f ageFilter
+		require.NoError(t, f.UnmarshalText([]byte(test.expr)))
+		require.Equal(t, test.newer, f.matches(now, boundary.Add(time.Second)), test.expr)
+		require.Equal(t, test.equal, f.matches(now, boundary), test.expr)
+		require.Equal(t, test.older, f.matches(now, boundary.Add(-time.Second)), test.expr)
+		require.False(t, f.matches(now, time.Time{}))
+	}
+	require.True(t, ageFilter{}.matches(now, time.Time{}))
 }
 
 func TestBuildParserQuick(t *testing.T) {

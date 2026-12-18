@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/alecthomas/kong"
 	clib "github.com/gechr/clib/cli/kong"
@@ -14,6 +15,7 @@ import (
 	cli "github.com/gechr/conductor/cli/kong"
 	"github.com/gechr/forge"
 	"github.com/gechr/x/ansi"
+	"github.com/gechr/x/human"
 	xslices "github.com/gechr/x/slices"
 	xstrings "github.com/gechr/x/strings"
 )
@@ -31,6 +33,55 @@ const (
 	mirrorDocsURL = "https://docs.github.com/en/repositories/creating-and-managing-repositories/duplicating-a-repository"
 )
 
+type ageFilter struct {
+	raw string
+	op  string
+	age time.Duration
+}
+
+func (f *ageFilter) UnmarshalText(text []byte) error {
+	raw := strings.TrimSpace(string(text))
+	value := strings.TrimLeft(raw, "<>=")
+	op := strings.TrimSuffix(raw, value)
+	switch op {
+	case "":
+		op = "<="
+	case "<", "<=", ">", ">=":
+	default:
+		return fmt.Errorf("invalid duration comparison %q", op)
+	}
+	d, err := human.ParseDuration(strings.TrimSpace(value))
+	if err != nil {
+		return err
+	}
+	if d <= 0 {
+		return fmt.Errorf("duration must be positive")
+	}
+	*f = ageFilter{raw: raw, op: op, age: d}
+	return nil
+}
+
+func (f ageFilter) matches(now, timestamp time.Time) bool {
+	if f.raw == "" {
+		return true
+	}
+	if timestamp.IsZero() {
+		return false
+	}
+	age := now.Sub(timestamp)
+	switch f.op {
+	case "<":
+		return age < f.age
+	case "<=":
+		return age <= f.age
+	case ">":
+		return age > f.age
+	case ">=":
+		return age >= f.age
+	}
+	return false
+}
+
 type CLI struct {
 	clib.CompletionFlags
 	cli.SelfUpdateFlag
@@ -39,12 +90,14 @@ type CLI struct {
 
 	Owner string `help:"GitHub owner/organization" short:"O" aliases:"org,organization" placeholder:"<owner>" clib:"terse='Owner/org',group='Filters/1'" env:"CLONE_OWNER"`
 
-	Archived   bool     `help:"Include archived repositories"   aliases:"archive,archives" clib:"terse='Include archived',group='Filters/2'"`
-	Forked     bool     `help:"Include forked repositories"     aliases:"fork,forks"       clib:"terse='Include forked',group='Filters/2'"`
-	Languages  []string `help:"Filter by language (repeatable)"                            clib:"terse='Language',group='Filters/2'"         name:"language" short:"l" placeholder:"<lang>"`
-	Topics     []string `help:"Filter by topic (repeatable)"                               clib:"terse='Topic',group='Filters/2'"            name:"topic"    short:"t" placeholder:"<topic>"`
-	Stars      string   "help:\"Filter by star count (e.g. `5`, `>=5`, `<10`, `5..50`)\"                      clib:\"terse='Stars',group='Filters/2'\"                   placeholder:\"<expr>\""
-	Visibility string   `help:"Filter by visibility"            aliases:"viz"              clib:"terse='Visibility',group='Filters/2'"                                 placeholder:"<viz>"   default:"all" enum:"all,public,private,internal"`
+	Archived   bool      `help:"Include archived repositories"                   aliases:"archive,archives" clib:"terse='Include archived',group='Filters/2'"`
+	Forked     bool      `help:"Include forked repositories"                     aliases:"fork,forks"       clib:"terse='Include forked',group='Filters/2'"`
+	Languages  []string  `help:"Filter by language (repeatable)"                                            clib:"terse='Language',group='Filters/2'"         name:"language" short:"l" placeholder:"<lang>"`
+	Topics     []string  `help:"Filter by topic (repeatable)"                                               clib:"terse='Topic',group='Filters/2'"            name:"topic"    short:"t" placeholder:"<topic>"`
+	Pushed     ageFilter `help:"Filter by time since last push (e.g. 2w, >1y)"                              clib:"terse='Last push',group='Filters/2'"                                  placeholder:"<duration>"`
+	Updated    ageFilter `help:"Filter by time since last update (e.g. 1d, <2w)"                            clib:"terse='Last update',group='Filters/2'"                                placeholder:"<duration>"`
+	Stars      string    "help:\"Filter by star count (e.g. `5`, `>=5`, `<10`, `5..50`)\"                      clib:\"terse='Stars',group='Filters/2'\"                   placeholder:\"<expr>\""
+	Visibility string    `help:"Filter by visibility"                            aliases:"viz"              clib:"terse='Visibility',group='Filters/2'"                                 placeholder:"<viz>"      default:"all" enum:"all,public,private,internal"`
 
 	Starred  bool `help:"Clone repositories starred by the user" clib:"terse='Starred',group='Filters/3'"`
 	Watching bool `help:"Clone repositories watched by the user" clib:"terse='Watching',group='Filters/3'"`
@@ -176,6 +229,8 @@ func (c *CLI) hasRepoSelector() bool {
 	case len(c.Repos) > 0,
 		len(c.Languages) > 0,
 		len(c.Topics) > 0,
+		c.Pushed.raw != "",
+		c.Updated.raw != "",
 		c.StarsFilter.present(),
 		c.Starred,
 		c.Watching,
@@ -268,6 +323,12 @@ func (c *CLI) validateForgeFlags() error {
 	}
 	if len(c.Topics) > 0 {
 		offending = append(offending, "--topic")
+	}
+	if c.Pushed.raw != "" {
+		offending = append(offending, "--pushed")
+	}
+	if c.Updated.raw != "" {
+		offending = append(offending, "--updated")
 	}
 	if c.StarsFilter.present() {
 		offending = append(offending, "--stars")

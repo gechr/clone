@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gechr/clog"
 	"github.com/gechr/clog/fx"
@@ -209,6 +210,20 @@ func ensureDefaultOwner(defaultOwner string, nonGitHub bool) (string, error) {
 	return resolveDefaultOwner()
 }
 
+func (cli *CLI) repoListOptions() repoListOptions {
+	return repoListOptions{
+		IncludeArchived: cli.Archived,
+		IncludeForked:   cli.Forked,
+		Languages:       cli.Languages,
+		Now:             time.Now(),
+		Pushed:          cli.Pushed,
+		Stars:           cli.StarsFilter,
+		TopicFilters:    cli.TopicFilters,
+		Updated:         cli.Updated,
+		Visibility:      cli.Visibility,
+	}
+}
+
 func resolveViewerTargets(
 	ctx context.Context,
 	cli *CLI,
@@ -242,19 +257,13 @@ func resolveViewerTargets(
 		cli.forge, _ = forge.Resolve("")
 	}
 
+	opts := cli.repoListOptions()
 	var viewerRepos []repoInfo
 	s := viewerSpinner(cli)
 	listErr := s.Wait(ctx, func(_ context.Context) error {
 		seen := make(map[string]struct{})
 		for _, source := range sources {
-			fetched, fetchErr := lister.ListViewerRepos(ctx, source, repoListOptions{
-				IncludeArchived: cli.Archived,
-				IncludeForked:   cli.Forked,
-				Languages:       cli.Languages,
-				Stars:           cli.StarsFilter,
-				TopicFilters:    cli.TopicFilters,
-				Visibility:      cli.Visibility,
-			})
+			fetched, fetchErr := lister.ListViewerRepos(ctx, source, opts)
 			if fetchErr != nil {
 				return fetchErr
 			}
@@ -362,6 +371,12 @@ func viewerSpinner(cli *CLI) *fx.Builder {
 	if f := formatTopicFilters(cli.TopicFilters); f != "" {
 		s = s.Str(pluralize("topic", cli.TopicFilters), f)
 	}
+	if cli.Pushed.raw != "" {
+		s = s.Str("pushed", cli.Pushed.raw)
+	}
+	if cli.Updated.raw != "" {
+		s = s.Str("updated", cli.Updated.raw)
+	}
 	if f := formatRangeFilter(cli.StarsFilter); f != "" {
 		s = s.Str(keyStars, f)
 	}
@@ -388,7 +403,8 @@ func resolveCloneTargets(
 		return nil, "", err
 	}
 	if len(repos) == 0 &&
-		(len(cli.Languages) > 0 || len(cli.Topics) > 0 || cli.StarsFilter.present() || cli.Owner != "") {
+		(len(cli.Languages) > 0 || len(cli.Topics) > 0 || cli.Pushed.raw != "" || cli.Updated.raw != "" ||
+			cli.StarsFilter.present() || cli.Owner != "") {
 		repos = []string{keywordAll}
 	}
 
@@ -490,19 +506,13 @@ func resolveCloneTargets(
 	needQuery := requiresRepoQuery(cli, requests)
 	repoIndex := make(map[string]map[string]repoInfo)
 	if needQuery {
+		opts := cli.repoListOptions()
 		for _, owner := range requestedOwners(requests) {
 			var ownerRepos []repoInfo
 			s := fetchSpinner(owner, cli)
 			listErr := s.Wait(ctx, func(_ context.Context) error {
 				var listErr error
-				ownerRepos, listErr = lister.ListOwnerRepos(ctx, owner, repoListOptions{
-					IncludeArchived: cli.Archived,
-					IncludeForked:   cli.Forked,
-					Languages:       cli.Languages,
-					Stars:           cli.StarsFilter,
-					TopicFilters:    cli.TopicFilters,
-					Visibility:      cli.Visibility,
-				})
+				ownerRepos, listErr = lister.ListOwnerRepos(ctx, owner, opts)
 				if listErr != nil {
 					return listErr
 				}
@@ -656,6 +666,7 @@ func resolveBaseDirectory(cli *CLI, tempDir string) (string, error) {
 
 func requiresRepoQuery(cli *CLI, requests []repoRequest) bool {
 	if len(cli.Languages) > 0 || len(cli.Topics) > 0 || cli.Visibility != keywordAll ||
+		cli.Pushed.raw != "" || cli.Updated.raw != "" ||
 		cli.Archived ||
 		cli.Forked ||
 		cli.StarsFilter.present() {
@@ -747,6 +758,12 @@ func fetchSpinner(owner string, cli *CLI) *fx.Builder {
 	}
 	if f := formatTopicFilters(cli.TopicFilters); f != "" {
 		s = s.Str(pluralize("topic", cli.TopicFilters), f)
+	}
+	if cli.Pushed.raw != "" {
+		s = s.Str("pushed", cli.Pushed.raw)
+	}
+	if cli.Updated.raw != "" {
+		s = s.Str("updated", cli.Updated.raw)
 	}
 	if f := formatRangeFilter(cli.StarsFilter); f != "" {
 		s = s.Str(keyStars, f)

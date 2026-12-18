@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
 )
@@ -40,9 +41,16 @@ type repoListOptions struct {
 	IncludeArchived bool
 	IncludeForked   bool
 	Languages       []string
+	Now             time.Time
+	Pushed          ageFilter
+	Updated         ageFilter
 	Stars           rangeFilter
 	TopicFilters    [][]string
 	Visibility      string
+}
+
+func (opts repoListOptions) matchesActivity(pushed, updated time.Time) bool {
+	return opts.Pushed.matches(opts.Now, pushed) && opts.Updated.matches(opts.Now, updated)
 }
 
 type repoInfo struct {
@@ -61,7 +69,7 @@ type prInfo struct {
 }
 
 type graphQLRepoLister struct {
-	client *api.GraphQLClient
+	query func(context.Context, string, map[string]any, any) error
 }
 
 func newGraphQLRepoLister() (*graphQLRepoLister, error) {
@@ -69,7 +77,7 @@ func newGraphQLRepoLister() (*graphQLRepoLister, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &graphQLRepoLister{client: client}, nil
+	return &graphQLRepoLister{query: client.DoWithContext}, nil
 }
 
 func (l *graphQLRepoLister) ListOwnerRepos(
@@ -92,6 +100,8 @@ query OwnerRepos($owner: String!, $endCursor: String) {
         isArchived
         isFork
         visibility
+        pushedAt
+        updatedAt
         stargazerCount
         primaryLanguage { name }
         repositoryTopics(first: 100) {
@@ -120,9 +130,11 @@ query OwnerRepos($owner: String!, $endCursor: String) {
 						Language   *struct {
 							Name string `json:"name"`
 						} `json:"primaryLanguage"`
-						Name             string `json:"name"`
-						StargazerCount   int    `json:"stargazerCount"`
-						Visibility       string `json:"visibility"`
+						Name             string    `json:"name"`
+						PushedAt         time.Time `json:"pushedAt"`
+						UpdatedAt        time.Time `json:"updatedAt"`
+						StargazerCount   int       `json:"stargazerCount"`
+						Visibility       string    `json:"visibility"`
 						RepositoryTopics struct {
 							Nodes []struct {
 								Topic *struct {
@@ -140,7 +152,7 @@ query OwnerRepos($owner: String!, $endCursor: String) {
 		}
 
 		vars := map[string]any{"owner": owner, "endCursor": cursor}
-		if err := l.client.DoWithContext(ctx, query, vars, &result); err != nil {
+		if err := l.query(ctx, query, vars, &result); err != nil {
 			return nil, fmt.Errorf("querying repositories for %s: %w", owner, err)
 		}
 		if result.RepositoryOwner == nil {
@@ -148,6 +160,9 @@ query OwnerRepos($owner: String!, $endCursor: String) {
 		}
 
 		for _, node := range result.RepositoryOwner.Repositories.Nodes {
+			if !opts.matchesActivity(node.PushedAt, node.UpdatedAt) {
+				continue
+			}
 			if !opts.IncludeArchived && node.IsArchived {
 				continue
 			}
@@ -221,6 +236,8 @@ query($endCursor: String) {
         isArchived
         isFork
         visibility
+        pushedAt
+        updatedAt
         stargazerCount
         primaryLanguage { name }
         repositoryTopics(first: 100) {
@@ -253,8 +270,10 @@ query($endCursor: String) {
 						Owner struct {
 							Login string `json:"login"`
 						} `json:"owner"`
-						StargazerCount   int    `json:"stargazerCount"`
-						Visibility       string `json:"visibility"`
+						PushedAt         time.Time `json:"pushedAt"`
+						UpdatedAt        time.Time `json:"updatedAt"`
+						StargazerCount   int       `json:"stargazerCount"`
+						Visibility       string    `json:"visibility"`
 						RepositoryTopics struct {
 							Nodes []struct {
 								Topic *struct {
@@ -272,7 +291,7 @@ query($endCursor: String) {
 		}
 
 		raw := map[string]any{}
-		if err := l.client.DoWithContext(
+		if err := l.query(
 			ctx,
 			query,
 			map[string]any{"endCursor": cursor},
@@ -298,6 +317,9 @@ query($endCursor: String) {
 		}
 
 		for _, node := range result.Viewer.Connection.Nodes {
+			if !opts.matchesActivity(node.PushedAt, node.UpdatedAt) {
+				continue
+			}
 			if !opts.IncludeArchived && node.IsArchived {
 				continue
 			}
@@ -379,7 +401,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
 	}
 
 	vars := map[string]any{"owner": owner, "repo": repo, "number": number}
-	if err := l.client.DoWithContext(ctx, query, vars, &result); err != nil {
+	if err := l.query(ctx, query, vars, &result); err != nil {
 		return prInfo{}, fmt.Errorf("querying PR #%d in %s/%s: %w", number, owner, repo, err)
 	}
 	if result.Repository == nil || result.Repository.PullRequest == nil {

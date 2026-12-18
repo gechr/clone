@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -126,6 +127,31 @@ func TestRESTForbiddenNotRateLimited(t *testing.T) {
 		err,
 		"querying repositories for octo: GitHub API request failed: Resource not accessible (403 Forbidden)",
 	)
+}
+
+func TestResolveCloneTargetsActivity(t *testing.T) {
+	t.Setenv("CLONE_OWNER", "")
+	t.Setenv("CLONE_FORGE", "")
+	withFakeOwnerLookup(t, "sample")
+
+	var cli CLI
+	require.NoError(t, parseArgs(buildParser(&cli), []string{"--pushed", ">2w", "--updated=1d"}))
+	recent := time.Now().Add(-time.Hour)
+	old := recent.Add(-30 * 24 * time.Hour)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, []map[string]any{
+			{"name": "active", "pushed_at": recent, "updated_at": recent},
+			{"name": "metadata", "pushed_at": old, "updated_at": recent},
+			{"name": "stale", "pushed_at": old, "updated_at": old},
+			{"name": "empty", "pushed_at": nil, "updated_at": recent},
+		})
+	}))
+	defer srv.Close()
+
+	targets, _, err := resolveCloneTargets(t.Context(), &cli, testRESTLister(srv))
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	require.Equal(t, "metadata", targets[0].Repo)
 }
 
 func TestRESTResolvePR(t *testing.T) {

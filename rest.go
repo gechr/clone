@@ -57,13 +57,15 @@ type restRepo struct {
 	Owner struct {
 		Login string `json:"login"`
 	} `json:"owner"`
-	Language   string   `json:"language"`
-	Name       string   `json:"name"`
-	Visibility string   `json:"visibility"`
-	Topics     []string `json:"topics"`
-	Stargazers int      `json:"stargazers_count"`
-	Archived   bool     `json:"archived"`
-	Fork       bool     `json:"fork"`
+	Language   string    `json:"language"`
+	Name       string    `json:"name"`
+	PushedAt   time.Time `json:"pushed_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	Visibility string    `json:"visibility"`
+	Topics     []string  `json:"topics"`
+	Stargazers int       `json:"stargazers_count"`
+	Archived   bool      `json:"archived"`
+	Fork       bool      `json:"fork"`
 }
 
 // ListOwnerRepos pages through an owner's repositories. The /users/{owner}
@@ -165,10 +167,11 @@ func (l *restRepoLister) ResolvePR(
 	}, nil
 }
 
-// repoInfoFromREST applies the same archived/fork/visibility/language/topic/
-// stars filtering the GraphQL lister performs, returning false when a repo is
-// filtered out.
+// repoInfoFromREST applies the same repository filters as the GraphQL lister.
 func repoInfoFromREST(r restRepo, owner string, opts repoListOptions) (repoInfo, bool) {
+	if !opts.matchesActivity(r.PushedAt, r.UpdatedAt) {
+		return repoInfo{}, false
+	}
 	if !opts.IncludeArchived && r.Archived {
 		return repoInfo{}, false
 	}
