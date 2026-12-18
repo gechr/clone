@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -13,21 +14,19 @@ import (
 	xslices "github.com/gechr/x/slices"
 )
 
-// rangeFilter is an inclusive [min, max] integer range. Zero on either side
-// means unbounded on that side - the zero value matches everything, which
-// suits filters like star counts where min:0 is a no-op anyway.
+// rangeFilter is inclusive. A nil upper bound leaves the range open.
 type rangeFilter struct {
 	min int
-	max int
+	max *int
 }
 
-func (r rangeFilter) present() bool { return r.min > 0 || r.max > 0 }
+func (r rangeFilter) present() bool { return r.min > 0 || r.max != nil }
 
 func (r rangeFilter) matches(n int) bool {
 	if r.min > 0 && n < r.min {
 		return false
 	}
-	if r.max > 0 && n > r.max {
+	if r.max != nil && n > *r.max {
 		return false
 	}
 	return true
@@ -58,7 +57,7 @@ func parseRangeFilter(expr string) (rangeFilter, error) {
 		if lo < 0 || hi < lo {
 			return rangeFilter{}, fmt.Errorf("invalid range %q", expr)
 		}
-		return rangeFilter{min: lo, max: hi}, nil
+		return rangeFilter{min: lo, max: &hi}, nil
 	}
 
 	parseInt := func(body string) (int, error) {
@@ -80,11 +79,14 @@ func parseRangeFilter(expr string) (rangeFilter, error) {
 		if err != nil {
 			return rangeFilter{}, err
 		}
-		return rangeFilter{max: n}, nil
+		return rangeFilter{max: &n}, nil
 	case strings.HasPrefix(s, ">"):
 		n, err := parseInt(s[1:])
 		if err != nil {
 			return rangeFilter{}, err
+		}
+		if n == math.MaxInt {
+			return rangeFilter{}, fmt.Errorf("invalid range %q (would match nothing)", expr)
 		}
 		return rangeFilter{min: n + 1}, nil
 	case strings.HasPrefix(s, "<"):
@@ -95,13 +97,13 @@ func parseRangeFilter(expr string) (rangeFilter, error) {
 		if n == 0 {
 			return rangeFilter{}, fmt.Errorf("invalid range %q (would match nothing)", expr)
 		}
-		return rangeFilter{max: n - 1}, nil
+		return rangeFilter{max: new(n - 1)}, nil
 	case strings.HasPrefix(s, "="):
 		n, err := parseInt(s[1:])
 		if err != nil {
 			return rangeFilter{}, err
 		}
-		return rangeFilter{min: n, max: n}, nil
+		return rangeFilter{min: n, max: &n}, nil
 	default:
 		n, err := parseInt(s)
 		if err != nil {

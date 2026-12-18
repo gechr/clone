@@ -40,12 +40,12 @@ func TestParseRangeFilter(t *testing.T) {
 		{name: "bare N means at least N", in: "5", want: rangeFilter{min: 5}},
 		{name: "gte", in: ">=5", want: rangeFilter{min: 5}},
 		{name: "gt converts to min+1", in: ">5", want: rangeFilter{min: 6}},
-		{name: "lte", in: "<=5", want: rangeFilter{max: 5}},
-		{name: "lt converts to max-1", in: "<5", want: rangeFilter{max: 4}},
-		{name: "equals", in: "=5", want: rangeFilter{min: 5, max: 5}},
-		{name: "dotdot range", in: "5..50", want: rangeFilter{min: 5, max: 50}},
-		{name: "dash range", in: "5-50", want: rangeFilter{min: 5, max: 50}},
-		{name: "zero lower bound", in: "0..10", want: rangeFilter{min: 0, max: 10}},
+		{name: "lte", in: "<=5", want: rangeFilter{max: new(5)}},
+		{name: "lt converts to max-1", in: "<5", want: rangeFilter{max: new(4)}},
+		{name: "equals", in: "=5", want: rangeFilter{min: 5, max: new(5)}},
+		{name: "dotdot range", in: "5..50", want: rangeFilter{min: 5, max: new(50)}},
+		{name: "dash range", in: "5-50", want: rangeFilter{min: 5, max: new(50)}},
+		{name: "zero lower bound", in: "0..10", want: rangeFilter{min: 0, max: new(10)}},
 		{name: "whitespace trimmed", in: "  >=5  ", want: rangeFilter{min: 5}},
 	}
 
@@ -101,17 +101,17 @@ func TestRangeFilterMatches(t *testing.T) {
 		},
 		{
 			name:   "max only",
-			filter: rangeFilter{max: 5},
+			filter: rangeFilter{max: new(5)},
 			checks: map[int]bool{0: true, 5: true, 6: false},
 		},
 		{
 			name:   "inclusive range",
-			filter: rangeFilter{min: 5, max: 10},
+			filter: rangeFilter{min: 5, max: new(10)},
 			checks: map[int]bool{4: false, 5: true, 10: true, 11: false},
 		},
 		{
 			name:   "exact",
-			filter: rangeFilter{min: 7, max: 7},
+			filter: rangeFilter{min: 7, max: new(7)},
 			checks: map[int]bool{6: false, 7: true, 8: false},
 		},
 	}

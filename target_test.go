@@ -222,6 +222,18 @@ func TestResolveDestinationOwnerDir(t *testing.T) {
 		want    string
 	}{
 		{
+			name: "pull request",
+			cli:  CLI{OwnerDir: true},
+			req:  repoRequest{Owner: "sample", Name: "tool", PullRequest: "7"},
+			want: "sample/tool#7",
+		},
+		{
+			name: "explicit pull request path",
+			cli:  CLI{OwnerDir: true},
+			req:  repoRequest{Owner: "sample", Name: "tool", PullRequest: "7", Dir: "review"},
+			want: "review",
+		},
+		{
 			name: "owner and repository",
 			cli:  CLI{OwnerDir: true},
 			req:  repoRequest{Owner: "gechr", Name: "clone"},
@@ -860,6 +872,7 @@ func TestResolveCloneTargetsStarsFilter(t *testing.T) {
 	t.Parallel()
 
 	repos := []repoInfo{
+		{Owner: testDefaultOwner, Name: "none", Stars: 0},
 		{Owner: testDefaultOwner, Name: "tiny", Stars: 2},
 		{Owner: testDefaultOwner, Name: "medium", Stars: 20},
 		{Owner: testDefaultOwner, Name: "huge", Stars: 2000},
@@ -871,7 +884,11 @@ func TestResolveCloneTargetsStarsFilter(t *testing.T) {
 		want []string
 	}{
 		{name: "at least 10", expr: ">=10", want: []string{"huge", "medium"}},
-		{name: "at most 10", expr: "<=10", want: []string{"tiny"}},
+		{name: "at most 10", expr: "<=10", want: []string{"none", "tiny"}},
+		{name: "less than one", expr: "<1", want: []string{"none"}},
+		{name: "zero", expr: "=0", want: []string{"none"}},
+		{name: "at most zero", expr: "<=0", want: []string{"none"}},
+		{name: "only zero", expr: "0..0", want: []string{"none"}},
 		{name: "range", expr: "10..100", want: []string{"medium"}},
 		{name: "dash range", expr: "10-100", want: []string{"medium"}},
 		{name: "bare N is at least N", expr: "1000", want: []string{"huge"}},
@@ -1071,4 +1088,20 @@ func TestResolveCloneTargetsForgeRejectsAtMe(t *testing.T) {
 
 	_, _, err := resolveCloneTargets(context.Background(), cli, fakeRepoLister{})
 	require.EqualError(t, err, "@me is only currently supported for GitHub hosts")
+}
+
+func TestDedupeRequestsByForge(t *testing.T) {
+	t.Parallel()
+	repos := []repoRequest{
+		{Owner: "sample", Name: "tool"},
+		{
+			Owner:         "sample",
+			Name:          "tool",
+			Host:          forge.HostGitHub,
+			ExplicitOwner: true,
+			Source:        "https://github.com/sample/tool.git",
+		},
+		{Owner: "sample", Name: "tool", Host: "git.example.org"},
+	}
+	require.Equal(t, []repoRequest{repos[0], repos[2]}, dedupeRequests(repos, forge.HostGitHub))
 }

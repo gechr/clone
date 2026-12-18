@@ -189,7 +189,11 @@ func resolveDestName(dir, name string, mirror bool) string {
 // affects the default destination; an explicit =<dir> remains an exact
 // per-repository override.
 func resolveDestination(cli *CLI, baseDir string, req repoRequest) string {
-	destName := resolveDestName(req.Dir, req.Name, cli.Mirror)
+	name := req.Name
+	if req.PullRequest != "" && req.Dir == "" {
+		name += "#" + req.PullRequest
+	}
+	destName := resolveDestName(req.Dir, name, cli.Mirror)
 	if cli.OwnerDir && req.Dir == "" {
 		destName = filepath.Join(req.Owner, destName)
 	}
@@ -301,7 +305,7 @@ func resolveViewerTargets(
 	if err != nil {
 		return nil, baseDir, err
 	}
-	requests = dedupeRequests(requests)
+	requests = dedupeRequests(requests, cli.forge.Host)
 	if len(requests) == 0 {
 		return nil, baseDir, &userError{msg: "Filter returned no repositories"}
 	}
@@ -311,17 +315,6 @@ func resolveViewerTargets(
 		return nil, baseDir, err
 	}
 	return targets, baseDir, nil
-}
-
-// addPRSuffix sets Dir=<name>#<N> on any PR request without an explicit
-// directory, so PR clones land alongside plain clones without colliding.
-func addPRSuffix(requests []repoRequest) {
-	for i, req := range requests {
-		if req.PullRequest == "" || req.Dir != "" {
-			continue
-		}
-		requests[i].Dir = req.Name + "#" + req.PullRequest
-	}
 }
 
 // buildTargetsFromRequests converts fully-resolved repoRequests into CloneTargets.
@@ -345,7 +338,7 @@ func buildTargetsFromRequests(
 			BinJJ:        cli.binJJ,
 			Branch:       requestBranch(req, cli.Branch),
 			Commit:       req.Commit,
-			CustomDest:   req.Dir != "" || cli.OwnerDir,
+			CustomDest:   req.Dir != "" || req.PullRequest != "" || cli.OwnerDir,
 			Depth:        cli.Depth,
 			Dest:         resolveDestination(cli, baseDir, req),
 			Filter:       cli.Filter,
@@ -564,12 +557,10 @@ func resolveCloneTargets(
 		return nil, baseDir, err
 	}
 
-	selected = dedupeRequests(selected)
+	selected = dedupeRequests(selected, cli.forge.Host)
 	if len(selected) == 0 {
 		return nil, baseDir, &userError{msg: "Filter returned no repositories"}
 	}
-
-	addPRSuffix(selected)
 
 	kept := selected[:0]
 	for _, req := range selected {
@@ -738,14 +729,14 @@ func formatRangeFilter(r rangeFilter) string {
 	switch {
 	case !r.present():
 		return ""
-	case r.min > 0 && r.max > 0 && r.min == r.max:
+	case r.min > 0 && r.max != nil && r.min == *r.max:
 		return fmt.Sprintf("%d", r.min)
-	case r.min > 0 && r.max > 0:
-		return fmt.Sprintf("%d..%d", r.min, r.max)
+	case r.min > 0 && r.max != nil:
+		return fmt.Sprintf("%d..%d", r.min, *r.max)
 	case r.min > 0:
 		return fmt.Sprintf(">=%d", r.min)
 	default:
-		return fmt.Sprintf("<=%d", r.max)
+		return fmt.Sprintf("<=%d", *r.max)
 	}
 }
 
@@ -768,9 +759,16 @@ func formatOR(values []string) string {
 	return strings.Join(values, " OR ")
 }
 
-func dedupeRequests(requests []repoRequest) []repoRequest {
-	return xslices.UniqueFunc(requests, func(req repoRequest) string {
-		return req.Owner + "/" + req.Name + "#" + req.PullRequest + "@" + req.Branch + ":" + req.Tag + ":" + req.Commit + "=" + req.Dir
+func dedupeRequests(requests []repoRequest, defaultHost string) []repoRequest {
+	return xslices.UniqueFunc(requests, func(req repoRequest) repoRequest {
+		if req.Host == "" {
+			req.Host = defaultHost
+		}
+		req.Host = strings.ToLower(req.Host)
+		// Different transports and implicit owners can identify the same repository.
+		req.Source = ""
+		req.ExplicitOwner = false
+		return req
 	})
 }
 
