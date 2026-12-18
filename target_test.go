@@ -270,29 +270,57 @@ func TestParseRepoRequestRejectsOverlongRepoName(t *testing.T) {
 func TestResolveCloneTargetsPR(t *testing.T) {
 	t.Parallel()
 
-	cli := &CLI{
-		Owner:      testDefaultOwner,
-		Repos:      []string{"owner/repo#21"},
-		Method:     methodSSH,
-		VCS:        vcsGit,
-		Visibility: "all",
+	const ref = "feature/branch"
+	for _, test := range []struct {
+		name     string
+		state    string
+		fork     bool
+		multiple bool
+		direct   bool
+	}{
+		{name: "open", state: "OPEN", direct: true},
+		{name: "fork", state: "OPEN", fork: true},
+		{name: "closed", state: "CLOSED"},
+		{name: "merged", state: "MERGED"},
+		{name: "multiple", state: "OPEN", multiple: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			cli := &CLI{
+				Repos:      []string{"owner/repo#21"},
+				Method:     methodSSH,
+				VCS:        vcsGit,
+				Visibility: keywordAll,
+				binGit:     "git",
+			}
+			if test.multiple {
+				cli.Repos = append(cli.Repos, "owner/repo#22")
+			}
+			info := prInfo{HeadRefName: ref, IsCrossRepository: test.fork, State: test.state}
+			targets, _, err := resolveCloneTargets(t.Context(), cli, fakeRepoLister{
+				prs: map[string]prInfo{"owner/repo#21": info, "owner/repo#22": info},
+			})
+			require.NoError(t, err)
+			require.Len(t, targets, len(cli.Repos))
+			cloner := NewCloner(targets[0])
+			require.Equal(t, "21", cloner.PullRequest)
+			require.Equal(t, "repo#21", cloner.Dest)
+			require.Equal(t, "pr", cloner.RefKey())
+			require.Equal(t, "21", cloner.RefText())
+			if test.direct {
+				require.Equal(t, ref, cloner.Branch)
+				require.Empty(t, cloner.PRHeadRef)
+				require.Equal(
+					t,
+					"git clone --branch feature/branch git@github.com:owner/repo.git 'repo#21'",
+					cloner.DryRunCommand(),
+				)
+			} else {
+				require.Empty(t, cloner.Branch)
+				require.Equal(t, ref, cloner.PRHeadRef)
+			}
+		})
 	}
-
-	targets, _, err := resolveCloneTargets(context.Background(), cli, fakeRepoLister{
-		prs: map[string]prInfo{
-			"owner/repo#21": {
-				HeadRefName:       "feature-branch",
-				IsCrossRepository: false,
-				State:             "OPEN",
-			},
-		},
-	})
-	require.NoError(t, err)
-	require.Len(t, targets, 1)
-	require.Empty(t, targets[0].Branch)
-	require.Equal(t, "21", targets[0].PullRequest)
-	require.Equal(t, "feature-branch", targets[0].PRHeadRef)
-	require.Equal(t, "21", targets[0].PRLabel)
 }
 
 func TestResolveCloneTargetsPRBranchConflict(t *testing.T) {

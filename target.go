@@ -26,6 +26,7 @@ type repoRequest struct {
 	Host          string
 	Name          string
 	Owner         string
+	PRHeadRef     string
 	PullRequest   string
 	Source        string
 	Tag           string
@@ -564,7 +565,6 @@ func resolveCloneTargets(
 
 	addPRSuffix(selected)
 
-	prMap := make(map[string]string)
 	kept := selected[:0]
 	for _, req := range selected {
 		if req.PullRequest == "" {
@@ -593,7 +593,11 @@ func resolveCloneTargets(
 				Msg("Skipping")
 			continue
 		}
-		prMap[prKey(req)] = info.HeadRefName
+		if len(selected) == 1 && info.State == "OPEN" && !info.IsCrossRepository {
+			req.Branch = info.HeadRefName
+		} else {
+			req.PRHeadRef = info.HeadRefName
+		}
 		kept = append(kept, req)
 	}
 	selected = kept
@@ -632,7 +636,7 @@ func resolveCloneTargets(
 		if req.PullRequest != "" {
 			target.PRLabel = req.PullRequest
 			target.PullRequest = req.PullRequest
-			target.PRHeadRef = prMap[prKey(req)]
+			target.PRHeadRef = req.PRHeadRef
 		}
 
 		targets = append(targets, target)
@@ -858,10 +862,6 @@ func detectDestinationClashes(targets []CloneTarget) error {
 		return errSilent
 	}
 	return nil
-}
-
-func prKey(req repoRequest) string {
-	return req.Owner + "/" + req.Name + "#" + req.PullRequest
 }
 
 func resolveCloneSource(method string, req repoRequest, f forge.Forge) string {

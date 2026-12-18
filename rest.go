@@ -156,10 +156,9 @@ func (l *restRepoLister) ResolvePR(
 			err,
 		)
 	}
-	// A cross-repository PR originates from a fork: its head repo differs from
-	// the base repo (a deleted fork yields a nil head repo).
-	crossRepo := pr.Head.Repo != nil && pr.Base.Repo != nil &&
-		pr.Head.Repo.FullName != pr.Base.Repo.FullName
+	// Only use the direct branch clone when both repos are known to match.
+	crossRepo := pr.Head.Repo == nil || pr.Base.Repo == nil ||
+		pr.Head.Repo.FullName == "" || !strings.EqualFold(pr.Head.Repo.FullName, pr.Base.Repo.FullName)
 	return prInfo{
 		HeadRefName:       pr.Head.Ref,
 		IsCrossRepository: crossRepo,

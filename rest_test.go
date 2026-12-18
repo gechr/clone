@@ -167,6 +167,8 @@ func TestRESTResolvePR(t *testing.T) {
 	}{
 		{"open same-repo", "octo/repo", "octo/repo", "open", "OPEN", false},
 		{"open cross-repo", "fork/repo", "octo/repo", "open", "OPEN", true},
+		{"deleted fork", "", "octo/repo", "open", "OPEN", true},
+		{"case mismatch", "Octo/Repo", "octo/repo", "open", "OPEN", false},
 		{"closed", "octo/repo", "octo/repo", "closed", "CLOSED", false},
 	}
 
@@ -176,11 +178,15 @@ func TestRESTResolvePR(t *testing.T) {
 			srv := httptest.NewServer(
 				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					assert.Equal(t, "/repos/octo/repo/pulls/7", r.URL.Path)
+					var head map[string]any
+					if tc.head != "" {
+						head = map[string]any{"full_name": tc.head}
+					}
 					writeJSON(t, w, map[string]any{
 						"state": tc.state,
 						"head": map[string]any{
 							"ref":  "feature",
-							"repo": map[string]any{"full_name": tc.head},
+							"repo": head,
 						},
 						"base": map[string]any{"repo": map[string]any{"full_name": tc.base}},
 					})
