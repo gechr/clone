@@ -327,8 +327,19 @@ func groupFooterLabel(cloners []*Cloner, fetchers []*Fetcher) (string, string) {
 	}
 }
 
+func aggregateSpeed(stats []atomic.Pointer[transferStats]) float64 {
+	var speed float64
+	for i := range stats {
+		if p := stats[i].Load(); p != nil {
+			speed += p.Speed
+		}
+	}
+	return speed
+}
+
 func groupOptions(
-	parallelism, taskCount int,
+	parallelism int,
+	transfers []atomic.Pointer[transferStats],
 	height float64,
 	activeLabel, doneLabel string,
 ) []fx.GroupOption {
@@ -337,13 +348,15 @@ func groupOptions(
 		fx.WithHideDone(),
 		fx.WithMaxHeightPercent(height),
 	}
-	if showOverallProgress(taskCount) {
+	if showOverallProgress(len(transfers)) {
 		options = append(options, fx.WithFooter(
 			clog.Spinner(activeLabel),
 			func(done, total int, u *clog.Update) {
 				msg := activeLabel
 				if done == total {
 					msg = doneLabel
+				} else if speed := aggregateSpeed(transfers); speed > 0 {
+					msg += " (" + human.FormatIECBytes(speed) + "/s)"
 				}
 				u.Msg(msg).Fraction("progress", done, total).Send()
 			},
@@ -788,15 +801,15 @@ func executeWithProgress(
 	height float64,
 	verbose bool,
 ) error {
-	taskCount := len(cloners) + len(fetchers)
+	transfers := make([]atomic.Pointer[transferStats], len(cloners)+len(fetchers))
 	activeLabel, doneLabel := groupFooterLabel(cloners, fetchers)
 	group := clog.Group(
 		ctx,
-		groupOptions(parallelism, taskCount, height, activeLabel, doneLabel)...)
+		groupOptions(parallelism, transfers, height, activeLabel, doneLabel)...)
 
 	cloneTasks := make([]cloneTask, 0, len(cloners))
-	for _, cloner := range cloners {
-		stats := &atomic.Pointer[transferStats]{}
+	for i, cloner := range cloners {
+		stats := &transfers[i]
 		b := clog.Bar(
 			"Cloning",
 			1,
@@ -820,8 +833,8 @@ func executeWithProgress(
 	}
 
 	fTasks := make([]fetchTask, 0, len(fetchers))
-	for _, fetcher := range fetchers {
-		stats := &atomic.Pointer[transferStats]{}
+	for i, fetcher := range fetchers {
+		stats := &transfers[len(cloners)+i]
 		b := clog.Bar(
 			"Fetching",
 			1,
@@ -937,12 +950,23 @@ func (c *Cloner) clone(
 	return nil
 }
 
+func (c *Cloner) refFetchArgs(ref string) []string {
+	args := []string{"fetch", "origin", ref, "--no-tags"}
+	if c.Depth > 0 {
+		args = append(args, "--depth="+strconv.Itoa(c.Depth))
+	}
+	return args
+}
+
 func (c *Cloner) checkoutPR(ctx context.Context) error {
 	prRef := fmt.Sprintf("refs/pull/%s/head:%s", c.PullRequest, c.PRHeadRef)
 
-	if err := runCommandInDir(ctx, c.Dest, c.BinGit, []string{
-		"fetch", "origin", prRef, "--no-tags", "--quiet",
-	}); err != nil {
+	if err := runCommandInDir(
+		ctx,
+		c.Dest,
+		c.BinGit,
+		append(c.refFetchArgs(prRef), "--quiet"),
+	); err != nil {
 		return fmt.Errorf("fetching PR #%s: %w", c.PullRequest, err)
 	}
 
@@ -961,9 +985,12 @@ func (c *Cloner) checkoutPR(ctx context.Context) error {
 }
 
 func (c *Cloner) checkoutCommit(ctx context.Context) error {
-	if err := runCommandInDir(ctx, c.Dest, c.BinGit, []string{
-		"fetch", "origin", c.Commit, "--no-tags", "--quiet",
-	}); err != nil {
+	if err := runCommandInDir(
+		ctx,
+		c.Dest,
+		c.BinGit,
+		append(c.refFetchArgs(c.Commit), "--quiet"),
+	); err != nil {
 		return fmt.Errorf("fetching commit %s: %w", c.Commit, err)
 	}
 
@@ -1102,9 +1129,10 @@ func (c *Cloner) DryRunCommand() string {
 
 	if c.PullRequest != "" && c.PRHeadRef != "" {
 		prRef := fmt.Sprintf("refs/pull/%s/head:%s", c.PullRequest, c.PRHeadRef)
-		lines = append(lines, formatCommand(c.BinGit, []string{
-			"-C", c.Dest, "fetch", "origin", prRef, "--no-tags",
-		}, true))
+		lines = append(
+			lines,
+			formatCommand(c.BinGit, append([]string{"-C", c.Dest}, c.refFetchArgs(prRef)...), true),
+		)
 		if c.VCS == vcsJJ {
 			importArgs := append([]string{}, jjNoSignArgs...)
 			importArgs = append(importArgs, "-R", c.Dest, "git", "import")
@@ -1121,9 +1149,14 @@ func (c *Cloner) DryRunCommand() string {
 	}
 
 	if c.Commit != "" {
-		lines = append(lines, formatCommand(c.BinGit, []string{
-			"-C", c.Dest, "fetch", "origin", c.Commit, "--no-tags",
-		}, true))
+		lines = append(
+			lines,
+			formatCommand(
+				c.BinGit,
+				append([]string{"-C", c.Dest}, c.refFetchArgs(c.Commit)...),
+				true,
+			),
+		)
 		if c.VCS == vcsJJ {
 			importArgs := append([]string{}, jjNoSignArgs...)
 			importArgs = append(importArgs, "-R", c.Dest, "git", "import")

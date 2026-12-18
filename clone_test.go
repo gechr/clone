@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -823,4 +825,32 @@ func TestForceInstallsFinishedClone(t *testing.T) {
 	require.NoError(t, cloners[0].Run(t.Context(), nil, nil))
 	require.NoFileExists(t, keep)
 	require.FileExists(t, filepath.Join(dest, ".git", "HEAD"))
+}
+
+func TestAggregateSpeed(t *testing.T) {
+	t.Parallel()
+	transfers := make([]atomic.Pointer[transferStats], 3)
+	transfers[0].Store(&transferStats{Speed: 120})
+	transfers[2].Store(&transferStats{Speed: 80})
+	require.InDelta(t, 200, aggregateSpeed(transfers), 0.001)
+	transfers[0].Store(nil)
+	require.InDelta(t, 80, aggregateSpeed(transfers), 0.001)
+	transfers[2].Store(nil)
+	require.Zero(t, aggregateSpeed(transfers))
+}
+
+func TestShallowRefFetch(t *testing.T) {
+	t.Parallel()
+	for _, c := range []*Cloner{
+		{BinGit: "git", Source: "origin", Dest: "repo", PullRequest: "4", PRHeadRef: "topic", Depth: 1, SingleBranch: true},
+		{BinGit: "git", Source: "origin", Dest: "repo", Commit: "abcdef12", Depth: 3},
+	} {
+		flag := "--depth=" + strconv.Itoa(c.Depth)
+		require.Equal(
+			t,
+			[]string{"fetch", "origin", "ref", "--no-tags", flag},
+			c.refFetchArgs("ref"),
+		)
+		require.Equal(t, 2, strings.Count(c.DryRunCommand(), flag))
+	}
 }
